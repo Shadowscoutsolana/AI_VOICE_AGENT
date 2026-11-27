@@ -56,14 +56,16 @@ def check_anthropic() -> tuple[bool, str]:
 
 def check_gemini() -> tuple[bool, str]:
     key = os.getenv("GEMINI_API_KEY", "").strip()
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     if not key:
         return False, "GEMINI_API_KEY is empty in .env"
 
     client = genai.Client(api_key=key)
     try:
-        info = client.models.get(model=model)
-        return True, f"key {mask(key)} OK, model '{info.name}' available"
+        # A model can be LISTED but still blocked for generation (e.g. retired for new
+        # users), so we do a real, tiny generation instead of just looking the model up.
+        r = client.models.generate_content(model=model, contents="Reply with OK")
+        return True, f"key {mask(key)} OK, model '{model}' generated: {(r.text or '').strip()!r}"
     except genai_errors.ClientError as e:  # 4xx = problem on our side
         if e.code == 404:
             # Model names change over time - show which "flash" models this key can use.
