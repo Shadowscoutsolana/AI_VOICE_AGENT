@@ -5,3 +5,7 @@ google-genai==3.5.0    # official Gemini SDK (current LLM, LLM_PROVIDER=gemini)
 anthropic==2.10.0      # official Claude SDK (alternative LLM, LLM_PROVIDER=anthropic)
 python-dotenv==1.2.4   # loads API keys from the .env file
 httpx==0.28.1          # HTTP client, used to talk to Deepgram & Cartesia
+
+# --- Audio (Phase 1) ---
+sounddevice==0.5.6     # access to microphone & speakers
+numpy==2.5.5           # audio samples are arrays of numbers
