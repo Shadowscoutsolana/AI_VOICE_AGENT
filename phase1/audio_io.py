@@ -36,9 +36,20 @@ def record(seconds: float, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     return audio.flatten()                              # shape (frames, 1) -> (frames,)
 
 
+# Sound passes through the audio driver's buffer (~100-200 ms) before reaching the
+# speaker. sd.wait() returns when Python has HANDED OVER the last sample, and closing
+# the stream discards whatever is still in that buffer - cutting off the last word.
+# Padding with silence means the silence gets cut instead of speech.
+# Lead-in padding helps devices (e.g. Bluetooth) that clip the start while waking up.
+PLAY_PAD_START_S = 0.1
+PLAY_PAD_END_S = 0.3
+
+
 def play(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
     """Play samples through the default speaker and wait until done."""
-    sd.play(audio, samplerate=sample_rate)
+    start = np.zeros(int(PLAY_PAD_START_S * sample_rate), dtype=audio.dtype)
+    end = np.zeros(int(PLAY_PAD_END_S * sample_rate), dtype=audio.dtype)
+    sd.play(np.concatenate([start, audio, end]), samplerate=sample_rate)
     sd.wait()
 
 
