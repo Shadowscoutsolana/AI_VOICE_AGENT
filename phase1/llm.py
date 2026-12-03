@@ -86,6 +86,9 @@ class LLM:
     def reply(self, conversation: Conversation) -> LLMReply:
         raise NotImplementedError
 
+    def warm_up(self) -> None:
+        """Open the connection before the caller speaks (optional, best-effort)."""
+
 
 class GeminiLLM(LLM):
     name = "gemini"
@@ -105,6 +108,13 @@ class GeminiLLM(LLM):
         # Hidden "thinking" before answering = silence on a call. Empty = model default.
         # Values: minimal | low | medium | high
         self.thinking_level = os.getenv("GEMINI_THINKING_LEVEL", "").strip().upper() or None
+
+    def warm_up(self) -> None:
+        """Free metadata request -> opens the connection (no tokens used)."""
+        try:
+            self._client.models.get(model=self.model)
+        except Exception:   # best-effort: the real call will report real errors
+            pass
 
     def _to_gemini(self, conversation: Conversation):
         """Convert our neutral history into Gemini's format (Gemini calls the AI role 'model')."""

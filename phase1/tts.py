@@ -72,6 +72,14 @@ def _get_client() -> httpx.Client:
     return _client
 
 
+def warm_up() -> None:
+    """Open the connection now with a free request (see stt.warm_up)."""
+    try:
+        _get_client().get("/voices", params={"limit": 1})
+    except httpx.HTTPError:
+        pass
+
+
 def synthesize(text: str, voice_id: str = TTS_VOICE_ID,
                sample_rate: int = TTS_SAMPLE_RATE) -> Speech:
     """Turn text into int16 audio samples."""

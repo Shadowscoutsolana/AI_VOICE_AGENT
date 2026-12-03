@@ -63,6 +63,21 @@ def _get_client() -> httpx.Client:
     return _client
 
 
+def warm_up() -> None:
+    """
+    Open the connection now (TCP + TLS handshake) so the caller's first sentence
+    doesn't pay ~1 s of setup. Call it when the call starts.
+
+    Measured: a simple GET only removed part of the cold cost - Deepgram's first
+    *transcription* was still slow. So we warm up the exact same path: transcribe
+    0.25 s of silence (costs a tiny fraction of a cent).
+    """
+    try:
+        transcribe(np.zeros(SAMPLE_RATE // 4, dtype=np.int16))
+    except STTError:
+        pass   # warm-up is best-effort; the real request will report real errors
+
+
 def transcribe(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> Transcript:
     """Send int16 mono samples to Deepgram and return the transcript."""
     params = {

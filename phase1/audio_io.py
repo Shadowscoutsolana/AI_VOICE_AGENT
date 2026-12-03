@@ -14,6 +14,7 @@ Run the self-test from the project root:
     python phase1/audio_io.py
 """
 
+import os
 import time
 import wave
 from pathlib import Path
@@ -81,6 +82,92 @@ def loudness(audio: np.ndarray) -> tuple[float, int]:
     rms = float(np.sqrt(np.mean(audio.astype(np.float64) ** 2)))
     peak = int(np.max(np.abs(audio.astype(np.int32))))
     return rms, peak
+
+
+# ---------------- Simple energy-based VAD (voice activity detection) ----------------
+#
+# Idea: measure loudness (RMS) of every 30 ms "frame".
+#   waiting  -> a few loud frames in a row  -> speaking   (speech started)
+#   speaking -> ~0.8 s of quiet frames      -> done       (speech ended)
+# Phase 2 replaces this with an ML-based VAD that can tell speech from other noise.
+
+FRAME_MS = 30
+FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000      # 480 samples per frame at 16 kHz
+
+# How long the caller must be quiet before we decide they've finished.
+# THE classic trade-off: too short -> cuts people off at natural pauses ("Hello... I want..."),
+# too long -> every reply is delayed by this wait. Tested: 0.8 s cut a real sentence in half.
+END_SILENCE_MS = int(os.getenv("VAD_END_SILENCE_MS", "1200"))
+
+
+def frame_rms(frame: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(frame.astype(np.float64) ** 2)))
+
+
+class Endpointer:
+    """
+    Pure logic (no microphone): feed it frames, it decides when speech starts and ends.
+    Kept separate from the mic so it can be tested with saved recordings.
+    """
+
+    def __init__(self, threshold: float, start_ms: int = 90, end_silence_ms: int = END_SILENCE_MS,
+                 max_speech_ms: int = 15_000, preroll_ms: int = 300) -> None:
+        self.threshold = threshold
+        self.start_frames = start_ms // FRAME_MS          # loud frames in a row to count as speech
+        self.end_frames = end_silence_ms // FRAME_MS      # quiet frames in a row to end the turn
+        self.max_frames = max_speech_ms // FRAME_MS       # safety cap on one utterance
+        self.preroll = preroll_ms // FRAME_MS
+        self.state = "waiting"
+        self._recent: list[np.ndarray] = []   # frames before speech (pre-roll buffer)
+        self._speech: list[np.ndarray] = []
+        self._loud_run = 0
+        self._quiet_run = 0
+
+    def feed(self, frame: np.ndarray) -> str:
+        loud = frame_rms(frame) > self.threshold
+        if self.state == "waiting":
+            self._recent.append(frame)
+            self._recent = self._recent[-(self.preroll + self.start_frames):]
+            self._loud_run = self._loud_run + 1 if loud else 0
+            if self._loud_run >= self.start_frames:
+                self.state = "speaking"
+                self._speech = list(self._recent)        # include pre-roll -> first syllable kept
+        elif self.state == "speaking":
+            self._speech.append(frame)
+            self._quiet_run = 0 if loud else self._quiet_run + 1
+            if self._quiet_run >= self.end_frames or len(self._speech) >= self.max_frames:
+                self.state = "done"
+        return self.state
+
+    def audio(self) -> np.ndarray:
+        return np.concatenate(self._speech) if self._speech else np.zeros(0, dtype=np.int16)
+
+
+def calibrate_noise(seconds: float = 0.5) -> float:
+    """Measure the room's background loudness (stay quiet while this runs)."""
+    audio = record(seconds)
+    frames = audio[: audio.size // FRAME_SAMPLES * FRAME_SAMPLES].reshape(-1, FRAME_SAMPLES)
+    return float(np.median([frame_rms(f) for f in frames]))
+
+
+def record_utterance(timeout: float, threshold: float) -> "np.ndarray | None":
+    """
+    Listen on the mic. Returns the spoken audio once the speaker stops,
+    or None if nobody starts speaking within `timeout` seconds.
+    """
+    ep = Endpointer(threshold)
+    max_wait_frames = int(timeout * 1000 / FRAME_MS)
+    with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype=DTYPE,
+                        blocksize=FRAME_SAMPLES) as stream:
+        n = 0
+        while True:
+            frame, _overflowed = stream.read(FRAME_SAMPLES)
+            state = ep.feed(frame.flatten())
+            n += 1
+            if state == "done":
+                return ep.audio()
+            if state == "waiting" and n >= max_wait_frames:
+                return None
 
 
 def _self_test(seconds: float = 5.0, rate: int = SAMPLE_RATE) -> None:
