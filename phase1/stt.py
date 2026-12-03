@@ -78,11 +78,13 @@ def warm_up() -> None:
         pass   # warm-up is best-effort; the real request will report real errors
 
 
-def transcribe(audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> Transcript:
-    """Send int16 mono samples to Deepgram and return the transcript."""
+def transcribe(audio: np.ndarray, sample_rate: int = SAMPLE_RATE,
+               language: str | None = None) -> Transcript:
+    """Send int16 mono samples to Deepgram and return the transcript.
+    `language` overrides STT_LANGUAGE (e.g. "multi" for Hindi/Hinglish calls)."""
     params = {
         "model": STT_MODEL,
-        "language": STT_LANGUAGE,
+        "language": language or STT_LANGUAGE,
         "smart_format": "true",        # punctuation + numbers ("one two three" -> "123")
         "encoding": "linear16",        # raw 16-bit PCM ...
         "sample_rate": str(sample_rate),  # ... at this rate ...

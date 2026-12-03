@@ -10,7 +10,8 @@ instead of keyboard and print - that's the payoff of dependency injection.
 Every turn prints a latency breakdown so you can see where the caller's wait goes.
 
 Run from the project root (use headphones if your mic picks up the speaker):
-    python phase1/voice_agent.py
+    python phase1/voice_agent.py                  # English
+    python phase1/voice_agent.py --language hi    # Hindi / Hinglish
 """
 
 import os
@@ -20,8 +21,9 @@ from dotenv import load_dotenv
 
 from audio_io import (END_SILENCE_MS, RECORDINGS_DIR, calibrate_noise, play,
                       record_utterance, save_wav)
-from conversation_flow import (GREETING_TIMEOUT, MAX_SILENCE_PROMPTS, REPLY_TIMEOUT,
-                               CallSession)
+from conversation_flow import (DEFAULT_LANGUAGE, GREETING_TIMEOUT, MAX_SILENCE_PROMPTS,
+                               REPLY_TIMEOUT, CallSession)
+from languages import LanguageConfig, get_language
 import stt
 import tts
 from stt import STTError, transcribe
@@ -38,7 +40,8 @@ VAD_MIN_RMS = float(os.getenv("VAD_MIN_RMS", "300"))
 class VoiceIO:
     """The agent's voice 'ears' (listen) and 'mouth' (speak), plus turn timing."""
 
-    def __init__(self) -> None:
+    def __init__(self, lang: LanguageConfig) -> None:
+        self.lang = lang      # tells STT how to listen and TTS how to speak
         print("🤫 Calibrating - please stay quiet for a moment...")
         noise = calibrate_noise(0.5)
         self.threshold = max(noise * VAD_NOISE_MULTIPLIER, VAD_MIN_RMS)
@@ -61,7 +64,7 @@ class VoiceIO:
         self._turn += 1
         save_wav(audio, RECORDINGS_DIR / "last_turn.wav")   # handy for debugging
         try:
-            t = transcribe(audio)
+            t = transcribe(audio, language=self.lang.stt_language)
         except STTError as e:
             print(f"   [STT error: {e}]")
             return None
@@ -76,7 +79,7 @@ class VoiceIO:
     def speak(self, text: str) -> None:
         print(f"Agent: {text}")
         try:
-            s = synthesize(text)
+            s = synthesize(text, language=self.lang.tts_language)
         except TTSError as e:
             print(f"   [TTS error: {e}]")
             return
@@ -92,13 +95,15 @@ class VoiceIO:
         play(s.audio, s.sample_rate)
 
 
-def main() -> None:
-    print("📞 Voice agent - Phase 1 (batch mode)")
+def main(language: str = DEFAULT_LANGUAGE) -> None:
+    # In production your platform sends this when the caller taps English / हिंदी.
+    lang = get_language(language)
+    print(f"📞 Voice agent - Phase 1 (batch mode) - language: {lang.name}")
     print(f"   Greets after {GREETING_TIMEOUT:.0f}s of silence, waits {REPLY_TIMEOUT:.0f}s for replies, "
           f"hangs up after {MAX_SILENCE_PROMPTS} unanswered prompts. Say 'bye' to end.")
     print("   💡 Use headphones if possible, so the mic doesn't hear the agent.\n")
-    io = VoiceIO()
-    session = CallSession(listen=io.listen, speak=io.speak)
+    io = VoiceIO(lang)
+    session = CallSession(listen=io.listen, speak=io.speak, language=lang.code)
 
     # Open all three connections BEFORE the caller speaks, so their first
     # sentence doesn't pay the handshakes (~1.8 s measured cold vs warm).
@@ -115,4 +120,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    p = argparse.ArgumentParser(description="Talk to the voice agent.")
+    p.add_argument("--language", default=DEFAULT_LANGUAGE,
+                   help="en (English) or hi (Hindi / Hinglish)")
+    main(p.parse_args().language)

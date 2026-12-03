@@ -81,8 +81,8 @@ def warm_up() -> None:
 
 
 def synthesize(text: str, voice_id: str = TTS_VOICE_ID,
-               sample_rate: int = TTS_SAMPLE_RATE) -> Speech:
-    """Turn text into int16 audio samples."""
+               sample_rate: int = TTS_SAMPLE_RATE, language: str | None = None) -> Speech:
+    """Turn text into int16 audio samples. `language` overrides TTS_LANGUAGE ("en"/"hi")."""
     payload = {
         "model_id": TTS_MODEL,
         "transcript": text,
@@ -92,7 +92,7 @@ def synthesize(text: str, voice_id: str = TTS_VOICE_ID,
             "encoding": "pcm_s16le",     # signed 16-bit, little-endian = numpy int16
             "sample_rate": sample_rate,
         },
-        "language": TTS_LANGUAGE,
+        "language": language or TTS_LANGUAGE,
     }
 
     t0 = time.perf_counter()

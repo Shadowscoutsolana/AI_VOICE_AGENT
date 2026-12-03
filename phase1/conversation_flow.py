@@ -24,9 +24,13 @@ from typing import Callable
 
 from dotenv import load_dotenv
 
-from llm import Conversation, LLMError, create_llm
+from languages import get_language
+from llm import Conversation, LLMError, build_system_prompt, create_llm
 
 load_dotenv()
+
+# Language used when the platform doesn't send one.
+DEFAULT_LANGUAGE = os.getenv("DEFAULT_LANGUAGE", "en")
 
 # Two different waits, like real call centers:
 #   GREETING_TIMEOUT: start of call - has the caller said anything yet?  (short)
@@ -35,11 +39,8 @@ GREETING_TIMEOUT = float(os.getenv("GREETING_TIMEOUT_SECONDS", "5"))
 REPLY_TIMEOUT = float(os.getenv("REPLY_TIMEOUT_SECONDS", "10"))
 MAX_SILENCE_PROMPTS = int(os.getenv("MAX_SILENCE_PROMPTS", "2"))
 
-# Fixed phrases: spoken by code, not the LLM -> zero latency, always on-script.
-OPENING_GREETING = "Hello! Thanks for calling. For verification, can I know your name?"
-STILL_THERE = "Are you still there?"
-GOODBYE_SILENT = "It seems we've lost the connection. Thank you for calling, goodbye!"
-ERROR_FALLBACK = "Sorry, I'm having a little trouble right now. Could you please repeat that?"
+# Fixed phrases (greeting, "still there?", ...) are spoken by code, not the LLM ->
+# zero latency, always on-script. They live in languages.py, one set per language.
 
 # The LLM can only produce text, so it signals "hang up" by adding this marker.
 # The code strips it before speaking (the caller never hears it) and ends the call.
@@ -51,11 +52,12 @@ Speak = Callable[[str], None]
 
 
 class CallSession:
-    def __init__(self, listen: Listen, speak: Speak) -> None:
+    def __init__(self, listen: Listen, speak: Speak, language: str = DEFAULT_LANGUAGE) -> None:
         self.listen = listen
         self.speak = speak
+        self.lang = get_language(language)       # chosen by the platform before the call
         self.llm = create_llm()
-        self.convo = Conversation()
+        self.convo = Conversation(system_prompt=build_system_prompt(self.lang.code))
         self.silence_prompts = 0   # consecutive silent timeouts
 
     def _say_fixed(self, text: str) -> None:
@@ -74,14 +76,14 @@ class CallSession:
         """Caller said nothing. Returns False when the call should end."""
         if not self._agent_has_spoken():
             # Start of call: caller is waiting for us -> greet + ask for name.
-            self._say_fixed(OPENING_GREETING)
+            self._say_fixed(self.lang.greeting)
             return True
 
         self.silence_prompts += 1
         if self.silence_prompts > MAX_SILENCE_PROMPTS:
-            self._say_fixed(GOODBYE_SILENT)
+            self._say_fixed(self.lang.goodbye_silent)
             return False
-        self._say_fixed(STILL_THERE)
+        self._say_fixed(self.lang.still_there)
         return True
 
     def _handle_speech(self, text: str) -> bool:
@@ -92,7 +94,7 @@ class CallSession:
             r = self.llm.reply(self.convo)
         except LLMError as e:
             print(f"   [LLM error: {e}]")
-            self.speak(ERROR_FALLBACK)           # never leave the caller in silence
+            self.speak(self.lang.error_fallback)  # never leave the caller in silence
             return True
 
         wants_to_end = END_CALL_MARKER in r.text
@@ -149,7 +151,13 @@ def print_speak(text: str) -> None:
 
 
 if __name__ == "__main__":
-    print(f"📞 Call connected (text mode). Waits: {GREETING_TIMEOUT:.0f}s before greeting, "
-          f"{REPLY_TIMEOUT:.0f}s for your replies, max {MAX_SILENCE_PROMPTS} 'are you there' "
-          f"prompts. Type 'quit' to hang up.\n")
-    CallSession(listen=keyboard_listen, speak=print_speak).run()
+    import argparse
+
+    p = argparse.ArgumentParser(description="Text-mode call (keyboard instead of voice).")
+    p.add_argument("--language", default=DEFAULT_LANGUAGE, help="en or hi")
+    args = p.parse_args()
+
+    print(f"📞 Call connected (text mode, {get_language(args.language).name}). "
+          f"Waits: {GREETING_TIMEOUT:.0f}s before greeting, {REPLY_TIMEOUT:.0f}s for your replies, "
+          f"max {MAX_SILENCE_PROMPTS} 'are you there' prompts. Type 'quit' to hang up.\n")
+    CallSession(listen=keyboard_listen, speak=print_speak, language=args.language).run()

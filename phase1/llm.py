@@ -21,7 +21,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Temporary generic prompt. In Phase 3 this comes from each business's profile.
-DEFAULT_SYSTEM_PROMPT = """\
+# It's a TEMPLATE: {verification_question} and {language_rules} are filled in per language
+# (see languages.py), so the same call flow works in English and Hindi.
+SYSTEM_PROMPT_TEMPLATE = """\
 You are a friendly, professional customer support voice agent for an online store.
 
 Your replies are converted to speech and played over a call, so:
@@ -32,7 +34,7 @@ Your replies are converted to speech and played over a call, so:
 
 Follow this call flow:
 1. Verification: until you know the caller's name, your reply must ask for it using
-   these words: "For verification, can I know your name?" If the caller greets you
+   these words: "{verification_question}" If the caller greets you
    (for example "hello"), greet them back first. If they already started describing
    a problem, briefly acknowledge it, then still ask for their name.
 2. Once you have the name, thank them by name and ask how you can help today.
@@ -46,7 +48,23 @@ Follow this call flow:
 
 You do not have access to order systems yet. If the customer asks about a specific
 order, politely say you can't look it up right now and offer to help with something else.
-Never make up order details, prices, or policies."""
+Never make up order details, prices, or policies.
+
+{language_rules}"""
+
+
+def build_system_prompt(language: str = "en") -> str:
+    """Fill the template with one language's verification question and rules."""
+    from languages import get_language
+
+    lang = get_language(language)
+    return SYSTEM_PROMPT_TEMPLATE.format(
+        verification_question=lang.verification_question,
+        language_rules=lang.prompt_rules,
+    )
+
+
+DEFAULT_SYSTEM_PROMPT = build_system_prompt("en")
 
 
 class LLMError(Exception):
