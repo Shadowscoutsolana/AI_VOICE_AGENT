@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
+from turn_monitor import TurnMonitor  # noqa: E402
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
@@ -153,11 +154,17 @@ async def main(language: str) -> None:
     ))
     pipeline = build_pipeline(language, transport.input(), transport.output())
 
+    # 👀 Step 2.3: the turn monitor prints how each of your turns was detected, live.
+    monitor = TurnMonitor()
+
     # enable_metrics -> Pipecat logs each service's TTFB (time to first byte)
-    worker = PipelineWorker(pipeline, params=PipelineParams(enable_metrics=True))
+    worker = PipelineWorker(
+        pipeline, params=PipelineParams(enable_metrics=True), observers=[monitor]
+    )
     runner = WorkerRunner(handle_sigint=True)
     await runner.add_workers(worker)   # async! without await the worker never starts
     await runner.run()
+    print("\n" + monitor.summary())
 
 
 if __name__ == "__main__":
@@ -166,7 +173,9 @@ if __name__ == "__main__":
     p.add_argument("--debug", action="store_true", help="show all Pipecat logs")
     args = p.parse_args()
 
-    # Pipecat logs a lot. Keep INFO (startup, errors, metrics) unless --debug.
+    # Pipecat logs a lot. Show only warnings/errors so the turn monitor is
+    # readable; --debug shows everything (every frame decision, TTFB metrics).
+    sys.stdout.reconfigure(encoding="utf-8")   # emojis + Hindi on Windows terminals
     logger.remove()
-    logger.add(sys.stderr, level="DEBUG" if args.debug else "INFO")
+    logger.add(sys.stderr, level="DEBUG" if args.debug else "WARNING")
     asyncio.run(main(args.language))

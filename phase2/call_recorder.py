@@ -22,7 +22,6 @@ import wave
 from datetime import datetime
 from pathlib import Path
 
-from loguru import logger
 from pipecat.audio.utils import interleave_stereo_audio
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
@@ -66,6 +65,6 @@ def create_recorder(context: LLMContext) -> AudioBufferProcessor:
             f.writeframes(stereo)
         save_transcript(context, stem.with_suffix(".txt"))
         seconds = len(stereo) / (sample_rate * 2 * 2)
-        logger.info(f"💾 Call saved: {stem.name}.wav ({seconds:.0f}s) + {stem.name}.txt")
+        print(f"\n💾 Call saved: recordings/{stem.name}.wav ({seconds:.0f}s) + .txt", flush=True)
 
     return recorder
