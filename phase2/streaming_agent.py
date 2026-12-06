@@ -37,6 +37,7 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
+from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
@@ -62,10 +63,13 @@ load_dotenv()
 SNEHA = "6b02ffe5-e3cb-48c0-a023-c72f85953375"
 
 
-def build_pipeline(language: str, audio_in: FrameProcessor, audio_out: FrameProcessor) -> Pipeline:
+def build_pipeline(
+    language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True
+) -> Pipeline:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
     the real mic/speaker, a test's fake mic, or (Phase 5) a phone line - same agent.
+    record=True saves the call to recordings/call_<time>.wav + .txt for review.
     """
     lang = get_language(language)
 
@@ -121,6 +125,10 @@ def build_pipeline(language: str, audio_in: FrameProcessor, audio_out: FrameProc
         ),
     )
 
+    # 💾 The recorder must sit AFTER audio_out: only there does it see both the
+    # caller's audio (flowing down from the mic) and the agent's (played audio).
+    recorder = [create_recorder(context)] if record else []
+
     return Pipeline([
         audio_in,                # 🎤
         stt,                     # 📝
@@ -128,6 +136,7 @@ def build_pipeline(language: str, audio_in: FrameProcessor, audio_out: FrameProc
         llm,                     # 🧠
         tts,                     # 🔊
         audio_out,               # 🔈
+        *recorder,               # 💾 call_<time>.wav (L = caller, R = agent) + .txt
         aggregators.assistant(), # 📝 what the agent actually said -> context
     ])
 
