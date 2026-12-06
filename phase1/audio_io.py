@@ -143,11 +143,22 @@ class Endpointer:
         return np.concatenate(self._speech) if self._speech else np.zeros(0, dtype=np.int16)
 
 
-def calibrate_noise(seconds: float = 0.5) -> float:
-    """Measure the room's background loudness (stay quiet while this runs)."""
+def calibrate_noise(seconds: float = 1.0) -> float:
+    """
+    Measure the room's background loudness.
+
+    Background noise = the QUIETEST moments. Breathing, a bump, a cable rubbing or a
+    voice are short peaks on top of it. The old version used the median of 0.5 s and
+    a headset mic's peaks pushed it to 7738 (threshold 30950 -> nothing ever counted
+    as speech). The 20th percentile ignores those peaks.
+    """
     audio = record(seconds)
     frames = audio[: audio.size // FRAME_SAMPLES * FRAME_SAMPLES].reshape(-1, FRAME_SAMPLES)
-    return float(np.median([frame_rms(f) for f in frames]))
+    return float(np.percentile([frame_rms(f) for f in frames], 20))
+
+
+def current_mic_name() -> str:
+    return sd.query_devices(sd.default.device[0])["name"]
 
 
 def record_utterance(timeout: float, threshold: float) -> "np.ndarray | None":

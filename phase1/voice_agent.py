@@ -19,8 +19,8 @@ import time
 
 from dotenv import load_dotenv
 
-from audio_io import (END_SILENCE_MS, RECORDINGS_DIR, calibrate_noise, play,
-                      record_utterance, save_wav)
+from audio_io import (END_SILENCE_MS, RECORDINGS_DIR, calibrate_noise, current_mic_name,
+                      play, record_utterance, save_wav)
 from conversation_flow import (DEFAULT_LANGUAGE, GREETING_TIMEOUT, MAX_SILENCE_PROMPTS,
                                REPLY_TIMEOUT, CallSession)
 from languages import LanguageConfig, get_language
@@ -33,8 +33,11 @@ load_dotenv()
 
 # Speech must be this many times louder than the room's background noise...
 VAD_NOISE_MULTIPLIER = float(os.getenv("VAD_NOISE_MULTIPLIER", "4"))
-# ...and never below this absolute loudness (protects against a near-silent room).
+# ...and never below this absolute loudness (protects against a near-silent room)...
 VAD_MIN_RMS = float(os.getenv("VAD_MIN_RMS", "300"))
+# ...and never ABOVE this: normal speech is ~1000-5000, so a higher threshold would
+# make the agent deaf (this happened once: threshold 30950, nothing was heard).
+VAD_MAX_THRESHOLD = float(os.getenv("VAD_MAX_THRESHOLD", "3000"))
 
 
 class VoiceIO:
@@ -42,10 +45,16 @@ class VoiceIO:
 
     def __init__(self, lang: LanguageConfig) -> None:
         self.lang = lang      # tells STT how to listen and TTS how to speak
+        print(f"🎙️  Microphone: {current_mic_name()}")
         print("🤫 Calibrating - please stay quiet for a moment...")
-        noise = calibrate_noise(0.5)
-        self.threshold = max(noise * VAD_NOISE_MULTIPLIER, VAD_MIN_RMS)
-        print(f"   room noise RMS={noise:.0f} -> speech threshold={self.threshold:.0f}\n")
+        noise = calibrate_noise(1.0)
+        wanted = noise * VAD_NOISE_MULTIPLIER
+        self.threshold = min(max(wanted, VAD_MIN_RMS), VAD_MAX_THRESHOLD)
+        print(f"   room noise RMS={noise:.0f} -> speech threshold={self.threshold:.0f}")
+        if wanted > VAD_MAX_THRESHOLD:
+            print(f"   ⚠️  Very noisy (wanted {wanted:.0f}, capped at {VAD_MAX_THRESHOLD:.0f}). "
+                  f"Background sounds may be mistaken for speech - try a quieter spot.")
+        print()
         self._speech_end: float | None = None   # when the caller stopped talking
         self._stt_ms = 0.0
         self._turn = 0
