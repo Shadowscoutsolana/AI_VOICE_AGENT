@@ -11,8 +11,13 @@ How it works: Pipecat's AudioBufferProcessor sits AFTER transport.output(), so
 it sees both directions of audio frames flowing past:
     InputAudioRawFrame  (mic)     -> user buffer
     OutputAudioRawFrame (speaker) -> agent buffer
-It pads silence so both tracks stay in sync. When the call ends (EndFrame, or
-CancelFrame on Ctrl+C) it hands us the two buffers and we write the WAV.
+It pads silence so both tracks stay in sync.
+
+SAVED AS WE GO, not at the end: every few seconds the buffered audio is
+appended to the WAV (whose header is updated each time) and the transcript is
+rewritten. So even if the program is killed - terminal closed, crash, a Ctrl+C
+that doesn't shut down cleanly - the file holds the call up to the last chunk.
+(Lesson learned: the first version only saved on a clean shutdown and lost a call.)
 
 Real calls contain personal data. Phase 8 adds consent + retention rules;
 for now recordings stay on this computer and are git-ignored.
@@ -27,6 +32,8 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 
 RECORDINGS_DIR = Path(__file__).resolve().parent.parent / "recordings"
+RECORD_RATE = 16000     # plenty for speech (phone calls are 8000); keeps files small
+FLUSH_SECONDS = 3       # append to disk this often
 
 
 def _message_text(content) -> str:
@@ -52,19 +59,37 @@ def create_recorder(context: LLMContext) -> AudioBufferProcessor:
     """A processor that records the whole call; place it right after transport.output()."""
     RECORDINGS_DIR.mkdir(exist_ok=True)
     stem = RECORDINGS_DIR / f"call_{datetime.now():%Y%m%d_%H%M%S}"
+    wav_path, txt_path = stem.with_suffix(".wav"), stem.with_suffix(".txt")
 
-    recorder = AudioBufferProcessor(num_channels=2, auto_start_recording=True)
+    recorder = AudioBufferProcessor(
+        sample_rate=RECORD_RATE,
+        num_channels=2,
+        buffer_size=RECORD_RATE * 2 * FLUSH_SECONDS,   # bytes per track (int16 = 2 bytes)
+        auto_start_recording=True,
+    )
+    state = {"wav": None, "seconds": 0.0}
 
     @recorder.event_handler("on_track_audio_data")
-    async def on_tracks(proc, user_audio: bytes, agent_audio: bytes, sample_rate: int, _channels: int):
+    async def on_chunk(proc, user_audio: bytes, agent_audio: bytes, sample_rate: int, _ch: int):
+        if state["wav"] is None:              # first chunk: create the file
+            w = wave.open(str(wav_path), "wb")
+            w.setnchannels(2)
+            w.setsampwidth(2)                 # int16
+            w.setframerate(sample_rate)
+            state["wav"] = w
         stereo = interleave_stereo_audio(user_audio, agent_audio)
-        with wave.open(str(stem.with_suffix(".wav")), "wb") as f:
-            f.setnchannels(2)
-            f.setsampwidth(2)          # int16
-            f.setframerate(sample_rate)
-            f.writeframes(stereo)
-        save_transcript(context, stem.with_suffix(".txt"))
-        seconds = len(stereo) / (sample_rate * 2 * 2)
-        print(f"\n💾 Call saved: recordings/{stem.name}.wav ({seconds:.0f}s) + .txt", flush=True)
+        state["wav"].writeframes(stereo)      # appends + rewrites the header's length
+        state["wav"]._file.flush()            # push it to disk now, not "eventually"
+        state["seconds"] += len(stereo) / (sample_rate * 4)
+        save_transcript(context, txt_path)
+
+    @recorder.event_handler("on_recording_stopped")
+    async def on_stopped(proc):
+        if state["wav"] is not None:
+            state["wav"].close()
+            state["wav"] = None
+            save_transcript(context, txt_path)
+            print(f"\n💾 Call saved: recordings/{wav_path.name} "
+                  f"({state['seconds']:.0f}s) + .txt", flush=True)
 
     return recorder

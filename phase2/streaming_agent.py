@@ -51,7 +51,11 @@ from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E40
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
 )
-from pipecat.services.cartesia.tts import CartesiaTTSService, CartesiaTTSSettings  # noqa: E402
+from pipecat.services.cartesia.tts import (  # noqa: E402
+    CartesiaTTSService,
+    CartesiaTTSSettings,
+    GenerationConfig,
+)
 from pipecat.services.deepgram.stt import DeepgramSTTService, DeepgramSTTSettings  # noqa: E402
 from pipecat.services.google.llm import GoogleLLMService, GoogleLLMSettings  # noqa: E402
 from pipecat.transports.local.audio import (  # noqa: E402
@@ -102,6 +106,9 @@ def build_pipeline(
             model=os.getenv("TTS_MODEL", "sonic-3"),
             voice=os.getenv("TTS_VOICE_ID", SNEHA),
             language=lang.tts_language,
+            # Speaking pace: 1.0 = Cartesia default, which felt rushed on a
+            # support call ("why are you speaking so fast?"). Range 0.6 - 1.5.
+            generation_config=GenerationConfig(speed=float(os.getenv("TTS_SPEED", "0.9"))),
         ),
     )
 
@@ -163,8 +170,10 @@ async def main(language: str) -> None:
     )
     runner = WorkerRunner(handle_sigint=True)
     await runner.add_workers(worker)   # async! without await the worker never starts
-    await runner.run()
-    print("\n" + monitor.summary())
+    try:
+        await runner.run()
+    finally:                           # print even if the shutdown isn't clean
+        print("\n" + monitor.summary(), flush=True)
 
 
 if __name__ == "__main__":
@@ -178,4 +187,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")   # emojis + Hindi on Windows terminals
     logger.remove()
     logger.add(sys.stderr, level="DEBUG" if args.debug else "WARNING")
-    asyncio.run(main(args.language))
+    try:
+        asyncio.run(main(args.language))
+    except KeyboardInterrupt:
+        pass   # a second Ctrl+C: just exit (the recording is already saved as we go)
