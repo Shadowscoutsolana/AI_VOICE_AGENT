@@ -89,6 +89,20 @@ class TurnMonitor(BaseObserver):
         f, t = data.frame, data.timestamp / 1e9   # pipeline clock, in seconds
 
         if isinstance(f, VADUserStartedSpeakingFrame):
+            # You spoke again while a reply was still on its way -> it gets cancelled.
+            # Say WHERE it was stuck, so a lost reply is never a mystery.
+            # (turn_end after speech_end = THIS turn ended; otherwise it's just a
+            #  mid-sentence pause and no reply was expected yet)
+            if (self._turn_end is not None and self._speech_end is not None
+                    and self._turn_end > self._speech_end and not self._bot_speaking):
+                waited = t - self._turn_end
+                if self._first_token is None:
+                    where = "🧠 LLM still thinking - no first word yet"
+                elif self._first_audio is None:
+                    where = "🔊 waiting for TTS audio"
+                else:
+                    where = "🔈 audio not playing yet"
+                self._line(f"⌛  no reply after {waited:.1f} s ({where}) - you spoke again")
             self._speech_end = None
             self._line("🎙  speech detected")
 

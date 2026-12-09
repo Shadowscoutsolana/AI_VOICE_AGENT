@@ -32,6 +32,9 @@ class LanguageConfig:
     verification_question: str
     # Extra instructions added to the system prompt
     prompt_rules: str
+    # Words that mean the CALLER is closing the call ("thank you", "bye").
+    # If the agent says goodbye right after these, it hangs up at once (Phase 2).
+    closing_phrases: tuple[str, ...] = ()
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -44,8 +47,10 @@ LANGUAGES: dict[str, LanguageConfig] = {
         still_there="Are you still there?",
         goodbye_silent="It seems we've lost the connection. Thank you for calling, goodbye!",
         error_fallback="Sorry, I'm having a little trouble right now. Could you please repeat that?",
-        verification_question="For verification, can I know your name?",
+        verification_question="Could I get your name first, please?",
         prompt_rules="Always reply in English.",
+        closing_phrases=("thank you", "thanks", "bye", "that's all", "that is all",
+                         "nothing else", "that's it"),
     ),
     "hi": LanguageConfig(
         code="hi",
@@ -67,6 +72,10 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
 - You are a woman: always use feminine verb forms for yourself
   (सकती हूँ, रही हूँ, करूँगी, समझ गई), never masculine forms (सकता, रहा, करूँगा).
 - If the caller speaks pure English, you may reply in simple English.""",
+        # Deepgram "multi" may write Hindi in Devanagari OR Latin letters - list both.
+        closing_phrases=("धन्यवाद", "शुक्रिया", "बाय", "बस इतना ही", "और कुछ नहीं",
+                         "dhanyavaad", "dhanyawad", "shukriya", "bas itna hi",
+                         "thank you", "thanks", "bye"),
     ),
 }
 

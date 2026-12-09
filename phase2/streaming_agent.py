@@ -38,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
+from call_ender import CallEnder, strip_end_call  # noqa: E402
+from hedged_llm import HedgedGoogleLLMService  # noqa: E402
 from turn_monitor import TurnMonitor  # noqa: E402
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
@@ -57,7 +59,7 @@ from pipecat.services.cartesia.tts import (  # noqa: E402
     GenerationConfig,
 )
 from pipecat.services.deepgram.stt import DeepgramSTTService, DeepgramSTTSettings  # noqa: E402
-from pipecat.services.google.llm import GoogleLLMService, GoogleLLMSettings  # noqa: E402
+from pipecat.services.google.llm import GoogleLLMSettings  # noqa: E402
 from pipecat.transports.local.audio import (  # noqa: E402
     LocalAudioTransport,
     LocalAudioTransportParams,
@@ -89,7 +91,11 @@ def build_pipeline(
     )
 
     # 🧠 Streaming LLM: tokens are passed on as soon as Gemini produces them.
-    llm = GoogleLLMService(
+    #
+    # Stall guard: on the free tier ~30% of requests get stuck in Google's queue
+    # for 2-14 s, at random (phase2/llm_stall_test.py). The hedged service races
+    # extra requests (at 1.5 s and 3 s) when one is stuck - see hedged_llm.py.
+    llm = HedgedGoogleLLMService(
         api_key=os.environ["GEMINI_API_KEY"],
         settings=GoogleLLMSettings(
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
@@ -110,6 +116,8 @@ def build_pipeline(
             # support call ("why are you speaking so fast?"). Range 0.6 - 1.5.
             generation_config=GenerationConfig(speed=float(os.getenv("TTS_SPEED", "0.9"))),
         ),
+        # Remove [END_CALL] from every piece of text before it's spoken.
+        text_transforms=[("*", strip_end_call)],
     )
 
     # 👂 The conversation memory + turn detection, in two layers:
@@ -142,6 +150,7 @@ def build_pipeline(
         stt,                     # 📝
         aggregators.user(),      # 👂 + context
         llm,                     # 🧠
+        CallEnder(context, lang.closing_phrases),  # 📴 hang up after the goodbye
         tts,                     # 🔊
         audio_out,               # 🔈
         *recorder,               # 💾 call_<time>.wav (L = caller, R = agent) + .txt

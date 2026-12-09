@@ -81,8 +81,10 @@ def warm_up() -> None:
 
 
 def synthesize(text: str, voice_id: str = TTS_VOICE_ID,
-               sample_rate: int = TTS_SAMPLE_RATE, language: str | None = None) -> Speech:
-    """Turn text into int16 audio samples. `language` overrides TTS_LANGUAGE ("en"/"hi")."""
+               sample_rate: int = TTS_SAMPLE_RATE, language: str | None = None,
+               speed: float | None = None) -> Speech:
+    """Turn text into int16 audio samples. `language` overrides TTS_LANGUAGE ("en"/"hi").
+    `speed` = speaking pace (1.0 = Cartesia default, range 0.6-1.5); None = default."""
     payload = {
         "model_id": TTS_MODEL,
         "transcript": text,
@@ -94,6 +96,8 @@ def synthesize(text: str, voice_id: str = TTS_VOICE_ID,
         },
         "language": language or TTS_LANGUAGE,
     }
+    if speed is not None:
+        payload["generation_config"] = {"speed": speed}   # same setting the streaming agent uses
 
     t0 = time.perf_counter()
     try:
