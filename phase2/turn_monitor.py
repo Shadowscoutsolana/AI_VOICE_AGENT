@@ -28,6 +28,14 @@ timings, so we can measure each layer instead of guessing:
     ✅  turn ended            0.45 s after you stopped   <- turn detection
     🔊  Sneha speaking        1.10 s after you stopped   <- what you FEEL
                               (turn detection 0.45 s + LLM/TTS 0.65 s)
+
+Step 2.4 opens up that "LLM/TTS" lump. The LLM already streams into the TTS
+(Pipecat's default), but the TTS waits for a FULL SENTENCE before speaking:
+
+        🧠 LLM first word     turn ended -> Gemini's first word arrives
+        🔊 first word -> audio  Gemini keeps writing until the first sentence ends,
+                                then Cartesia turns it into audio (its TTFB)
+        🔈 audio -> speaker    first audio chunk -> actually playing
 """
 
 import sys
@@ -36,12 +44,16 @@ from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     InterimTranscriptionFrame,
+    LLMTextFrame,
+    MetricsFrame,
     TranscriptionFrame,
+    TTSAudioRawFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
+from pipecat.metrics.metrics import TTFBMetricsData
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.processors.frame_processor import FrameDirection
 
@@ -56,6 +68,13 @@ class TurnMonitor(BaseObserver):
         self._interim_shown = False
         self.waits: list[float] = []           # per reply: you stopped -> Sneha audible
         self.detections: list[float] = []      # per reply: you stopped -> turn ended
+        # Step 2.4: what happens AFTER the turn ends (the old "LLM/TTS" lump)
+        self._first_token: float | None = None # Gemini's first word arrived
+        self._first_audio: float | None = None # Cartesia's first audio chunk arrived
+        self._tts_ttfb: float | None = None    # Cartesia: sentence sent -> first audio
+        self.llm_waits: list[float] = []       # per reply: turn ended -> first LLM word
+        self.text_to_audio: list[float] = []   # per reply: first LLM word -> first audio
+        self.tts_ttfbs: list[float] = []       # per reply: Cartesia's own TTFB
 
     def _line(self, text: str) -> None:
         if self._interim_shown:                # finish the "…" line we kept rewriting
@@ -91,8 +110,27 @@ class TurnMonitor(BaseObserver):
             self._speech_end = t - (f.stop_secs or 0)
             self._line(f"🔇  pause (VAD, {f.stop_secs:.1f}s of quiet)")
 
+        # ---- Step 2.4: the three hops between "turn ended" and "Sneha speaking" ----
+        elif isinstance(f, LLMTextFrame):
+            if self._turn_end is not None and self._first_token is None:
+                self._first_token = t             # 🧠 Gemini's first word
+
+        elif isinstance(f, TTSAudioRawFrame):
+            if self._turn_end is not None and self._first_audio is None:
+                self._first_audio = t             # 🔊 Cartesia's first audio chunk
+
+        elif isinstance(f, MetricsFrame):
+            # Pipecat's own stopwatch (enable_metrics=True). Cartesia's TTFB =
+            # first sentence sent -> first audio back: the TTS part of the gap.
+            for d in f.data:
+                if (isinstance(d, TTFBMetricsData) and "TTS" in d.processor
+                        and d.value > 0 and self._tts_ttfb is None
+                        and self._turn_end is not None):
+                    self._tts_ttfb = d.value
+
         elif isinstance(f, UserStoppedSpeakingFrame):
             self._turn_end = t
+            self._first_token = self._first_audio = self._tts_ttfb = None
             if self._speech_end is not None:
                 d = t - self._speech_end
                 self.detections.append(d)
@@ -110,6 +148,7 @@ class TurnMonitor(BaseObserver):
                     f"{'':28}(turn detection {self._turn_end - self._speech_end:.2f} s"
                     f" + LLM/TTS {t - self._turn_end:.2f} s)"
                 )
+                self._print_breakdown(t)
                 self._speech_end = None   # count each reply once
             else:
                 self._line("🔊  Sneha speaking")
@@ -117,12 +156,39 @@ class TurnMonitor(BaseObserver):
         elif isinstance(f, BotStoppedSpeakingFrame):
             self._bot_speaking = False
 
+    def _print_breakdown(self, speaking: float) -> None:
+        """Step 2.4: split the 'LLM/TTS' lump into its three hops."""
+        if self._first_token is None or self._first_audio is None:
+            return   # e.g. a reply that didn't come from the LLM - nothing to split
+        llm = self._first_token - self._turn_end           # 🧠 Gemini thinking
+        gap = self._first_audio - self._first_token        # ✍ wait for sentence + 🔊 Cartesia
+        play = speaking - self._first_audio                # 🔈 audio reaching the speaker
+        self.llm_waits.append(llm)
+        self.text_to_audio.append(gap)
+        tts = ""
+        if self._tts_ttfb is not None:
+            self.tts_ttfbs.append(self._tts_ttfb)
+            tts = f"  (Cartesia TTFB {self._tts_ttfb:.2f} s, rest = waiting for a full sentence)"
+        pad = " " * 28
+        self._line(
+            f"{pad}🧠 LLM first word     {llm:.2f} s\n"
+            f"{pad}🔊 first word -> audio {gap:.2f} s{tts}\n"
+            f"{pad}🔈 audio -> speaker    {play:.2f} s"
+        )
+
     def summary(self) -> str:
         if not self.waits:
             return "⏱  no complete turns measured"
         avg = lambda xs: sum(xs) / len(xs)  # noqa: E731
-        return (
+        lines = (
             f"⏱  {len(self.waits)} replies | you waited: avg {avg(self.waits):.2f}s, "
             f"best {min(self.waits):.2f}s, worst {max(self.waits):.2f}s"
             + (f" | turn detection avg {avg(self.detections):.2f}s" if self.detections else "")
         )
+        if self.llm_waits:
+            lines += (
+                f"\n   after the turn ended: LLM first word avg {avg(self.llm_waits):.2f}s"
+                f" | first word -> audio avg {avg(self.text_to_audio):.2f}s"
+                + (f" (Cartesia TTFB avg {avg(self.tts_ttfbs):.2f}s)" if self.tts_ttfbs else "")
+            )
+        return lines
