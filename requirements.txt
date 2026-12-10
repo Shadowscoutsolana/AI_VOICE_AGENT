@@ -13,3 +13,8 @@ numpy==2.5.5           # audio samples are arrays of numbers
 # --- Real-time streaming (Phase 2) ---
 # Pipecat + plugins: Deepgram/Cartesia WebSockets, Gemini streaming, Silero VAD, local mic/speaker
 pipecat-ai[deepgram,cartesia,google,silero,local]==1.18.0
+
+# --- Knowledge base / RAG (Phase 3) ---
+PyYAML==6.0.4          # reads each business's profile.yaml
+fastembed==0.9.1       # runs the multilingual-e5-large embedding model locally (onnxruntime, no PyTorch)
+chromadb==1.5.9        # vector database: stores the embedded documents, one collection per business

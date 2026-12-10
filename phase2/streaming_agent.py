@@ -35,8 +35,12 @@ from loguru import logger
 
 # Reuse Phase 1's prompt + language settings - same agent, new plumbing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase3"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
+from business import Business, BusinessError, load_business  # noqa: E402  (Phase 3)
+from knowledge_base import KnowledgeBase  # noqa: E402
+from retriever import KnowledgeRetriever  # noqa: E402
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
 from call_ender import CallEnder  # noqa: E402
 from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
@@ -44,7 +48,6 @@ from hedged_llm import HedgedGoogleLLMService  # noqa: E402
 from interruptions import WordsInterruptStrategy  # noqa: E402
 from silence import SILENCE_TIMEOUT, SilenceHandler  # noqa: E402
 from turn_end import TurnEndStrategy  # noqa: E402
-from llm import AGENT_NAME  # noqa: E402
 from turn_monitor import TurnMonitor  # noqa: E402
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
@@ -73,6 +76,7 @@ load_dotenv()
 def build_pipeline(
     language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True,
     meter: CreditMeter | None = None, greeting: str | None = None, silence: bool = True,
+    business: Business | None = None, knowledge: bool = True,
 ) -> Pipeline:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
@@ -81,8 +85,11 @@ def build_pipeline(
     meter counts the characters sent to the (paid) voice service.
     greeting = what Sneha already said at the start (played from a file), so the
     conversation memory begins with it and Gemini knows she asked for the name.
+    business = which business this call is for (Phase 3: businesses/<id>/).
+    knowledge=True: answer from the business's documents (Phase 3 RAG, retriever.py).
     """
     lang = get_language(language)
+    business = business or load_business()
     meter = meter or CreditMeter()
 
     # 📝 Streaming STT: audio goes up a WebSocket continuously while you talk.
@@ -104,7 +111,10 @@ def build_pipeline(
         api_key=os.environ["GEMINI_API_KEY"],
         settings=GoogleLLMSettings(
             model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-            system_instruction=build_system_prompt(lang.code),
+            system_instruction=build_system_prompt(
+                lang.code, agent_name=business.agent_name,
+                business_name=business.name, business_description=business.description,
+                knowledge=knowledge),
             temperature=0.4,
             max_tokens=300,
         ),
@@ -113,7 +123,7 @@ def build_pipeline(
     # 🔊 Streaming TTS: speaks as soon as a sentence is complete. Which company's
     # voice (Sarvam / Cartesia) is TTS_PROVIDER in .env - see voice.py. It also
     # strips [END_CALL] and counts the characters we're billed for.
-    tts = create_tts(lang, meter)
+    tts = create_tts(lang, meter, business.pronunciations)
 
     # 👂 The conversation memory + turn detection, in two layers:
     #   1. Silero VAD (ML): "is this human speech?" - notices a short pause (stop_secs).
@@ -151,6 +161,15 @@ def build_pipeline(
     if silence:
         SilenceHandler(context, lang).attach(aggregators.user())   # 🤫 "are you still there?"
 
+    # 📚 Phase 3: before Gemini answers, search the business's documents and hand it
+    # the 4 best sections. The knowledge base loads in the background (~6 s) while
+    # Sneha says the greeting - see retriever.py.
+    def open_knowledge_base() -> KnowledgeBase:
+        kb = KnowledgeBase(business)
+        print(f"   📚 knowledge base ready: {kb.sync()} ({kb.count()} sections)", flush=True)
+        return kb
+    retriever = [KnowledgeRetriever(open_knowledge_base, business.name)] if knowledge else []
+
     # 💾 The recorder must sit AFTER audio_out: only there does it see both the
     # caller's audio (flowing down from the mic) and the agent's (played audio).
     recorder = [create_recorder(context)] if record else []
@@ -159,6 +178,7 @@ def build_pipeline(
         audio_in,                # 🎤
         stt,                     # 📝
         aggregators.user(),      # 👂 + context
+        *retriever,              # 📚 look up the store's documents (Phase 3)
         llm,                     # 🧠
         CallEnder(context, lang.closing_phrases),  # 📴 hang up after the goodbye
         tts,                     # 🔊
@@ -168,9 +188,15 @@ def build_pipeline(
     ])
 
 
-async def main(language: str) -> None:
+async def main(language: str, business_id: str | None = None) -> None:
     lang = get_language(language)
-    print(f"\n📞 Streaming agent (Pipecat) - {lang.name}. Sneha will greet you. Ctrl+C to hang up.")
+    # 🏢 Phase 3: who is Sneha working for on this call? (businesses/<id>/profile.yaml)
+    business = load_business(business_id)
+    if lang.code not in business.languages:
+        raise BusinessError(f"{business.name} doesn't take calls in {lang.name} "
+                            f"(profile languages: {', '.join(business.languages)})")
+    print(f"\n📞 {business.name} - streaming agent (Pipecat) - {lang.name}. "
+          f"{business.agent_name} will greet you. Ctrl+C to hang up.")
     print("   🎧 Use headphones, or Sneha will hear herself and interrupt herself.\n")
 
     # 🎤🔈 Mic + speaker on this computer. (Phase 5 swaps this for a phone line.)
@@ -181,14 +207,14 @@ async def main(language: str) -> None:
     # 👋 Sneha speaks FIRST - a caller who just connected waits to hear someone.
     # The greeting never changes, so it's synthesized ONCE and saved (voice.py);
     # every later call plays the file = no voice credits spent on it.
-    greeting = lang.greeting.format(agent_name=AGENT_NAME)
+    greeting = lang.greeting.format(agent_name=business.agent_name, business_name=business.name)
     greeting_pcm, made_now = greeting_audio(greeting, lang)
     if made_now:
         print(f"   (greeting recorded once with {PROVIDER}: {len(greeting)} chars - free from now on)")
 
     meter = CreditMeter()
     pipeline = build_pipeline(language, transport.input(), transport.output(),
-                              meter=meter, greeting=greeting)
+                              meter=meter, greeting=greeting, business=business)
 
     # 👀 Step 2.3: the turn monitor prints how each of your turns was detected, live.
     monitor = TurnMonitor()
@@ -213,6 +239,8 @@ async def main(language: str) -> None:
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--language", default=os.getenv("DEFAULT_LANGUAGE", "en"))
+    p.add_argument("--business", default=None,
+                   help="business folder under businesses/ (default: DEFAULT_BUSINESS in .env)")
     p.add_argument("--debug", action="store_true", help="show all Pipecat logs")
     args = p.parse_args()
 
@@ -222,6 +250,6 @@ if __name__ == "__main__":
     logger.remove()
     logger.add(sys.stderr, level="DEBUG" if args.debug else "WARNING")
     try:
-        asyncio.run(main(args.language))
+        asyncio.run(main(args.language, args.business))
     except KeyboardInterrupt:
         pass   # a second Ctrl+C: just exit (the recording is already saved as we go)

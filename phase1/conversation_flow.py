@@ -25,7 +25,7 @@ from typing import Callable
 from dotenv import load_dotenv
 
 from languages import get_language
-from llm import AGENT_NAME, Conversation, LLMError, build_system_prompt, create_llm
+from llm import AGENT_NAME, GENERIC_BUSINESS_NAME, Conversation, LLMError, build_system_prompt, create_llm
 
 load_dotenv()
 
@@ -76,7 +76,8 @@ class CallSession:
         """Caller said nothing. Returns False when the call should end."""
         if not self._agent_has_spoken():
             # Start of call: caller is waiting for us -> greet + ask for name.
-            self._say_fixed(self.lang.greeting.format(agent_name=AGENT_NAME))
+            self._say_fixed(self.lang.greeting.format(
+                agent_name=AGENT_NAME, business_name=GENERIC_BUSINESS_NAME))
             return True
 
         self.silence_prompts += 1

@@ -55,8 +55,8 @@ LANGUAGES: dict[str, LanguageConfig] = {
         stt_language="en",
         tts_language="en",
         sarvam_language="en-IN",
-        # {agent_name} is filled in by the code (AGENT_NAME in .env)
-        greeting="Hi, thanks for calling! I'm {agent_name}. "
+        # {agent_name} and {business_name} are filled in by the code (from the business profile)
+        greeting="Hi, thanks for calling {business_name}! I'm {agent_name}. "
                  "For verification, can I know your name, please?",
         still_there="Are you still there?",
         goodbye_silent="I think the line is disconnected. Thank you for calling, have a nice day!",
@@ -106,7 +106,7 @@ LANGUAGES: dict[str, LanguageConfig] = {
         stt_language="multi",
         tts_language="hi",
         sarvam_language="hi-IN",
-        greeting="नमस्ते! कॉल करने के लिए धन्यवाद। मैं {agent_name} हूँ। "
+        greeting="नमस्ते! {business_name} में कॉल करने के लिए धन्यवाद। मैं {agent_name} हूँ। "
                  "Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
         still_there="क्या आप लाइन पर हैं?",
         goodbye_silent="लगता है लाइन कट गई है। कॉल करने के लिए धन्यवाद, आपका दिन शुभ हो!",

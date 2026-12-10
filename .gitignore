@@ -18,3 +18,8 @@ recordings/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Downloaded ML models (Phase 3 embeddings) and temp files - big, re-downloadable
+models/
+.tmp/
+index/

@@ -1,0 +1,20 @@
+# One business = one folder like this. The engine reads it at the start of a call;
+# nothing about the business lives in the code. (Phase 3, step 3.1)
+#
+# Saffron Lane is an INVENTED store for this project - not a real company.
+
+id: saffron_lane
+name: Saffron Lane                  # how the agent says the business name
+description: >-                     # one line the agent uses to describe the business
+  an online store in India that sells clothing, footwear and home decor
+agent_name: Sneha                   # must match the voice (Sneha = female voice)
+languages: [en, hi]                 # languages this business answers calls in
+
+# Words the voice mispronounces -> how to write them so it says them right.
+# Only the audio changes; transcripts and the LLM keep the real word.
+# Pick a spelling by ear:  python phase2/pronounce_samples.py "clothing" "clothes" ...
+pronunciations:
+  clothing: klohthing     # picked by ear 2026-12-10 ("clothes" also fine, but breaks "clothing size")
+
+# Later phases add more sections here: tools (Phase 4), phone numbers (Phase 5),
+# handoff rules (Phase 6).

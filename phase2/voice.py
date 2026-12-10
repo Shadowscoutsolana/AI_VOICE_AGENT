@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import wave
 from pathlib import Path
@@ -100,10 +101,28 @@ def add_to_total(provider: str, chars: int) -> None:
 
 
 # ---------------------------------------------------------------- TTS service
-def create_tts(lang, meter: CreditMeter):
-    """The voice service for this call. Every text passes two transforms first:
-    strip [END_CALL] (never spoken), then the credit meter (counts what IS spoken)."""
-    transforms = [("*", strip_end_call), ("*", meter.count)]
+def fix_pronunciation(text: str, fixes: dict[str, str]) -> str:
+    """Swap whole words the voice says badly for a spelling it says well.
+    {"clothing": "clothes"}: "Clothing for kids" -> "clothes for kids". Case-insensitive."""
+    if not fixes:
+        return text
+    lookup = {k.lower(): v for k, v in fixes.items()}
+    words = sorted(lookup, key=len, reverse=True)          # longest first: "home decor" before "decor"
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, words)) + r")\b", re.IGNORECASE)
+    return pattern.sub(lambda m: lookup[m.group(0).lower()], text)
+
+
+def create_tts(lang, meter: CreditMeter, pronunciations: dict[str, str] | None = None):
+    """The voice service for this call. Every text passes three transforms first:
+    strip [END_CALL] (never spoken), fix words the voice mispronounces (the business
+    profile's "pronunciations"), then the credit meter (counts what IS spoken).
+    Only the AUDIO changes - the transcript and Gemini still see the original words."""
+    fixes = dict(pronunciations or {})
+
+    async def pronounce(text: str, _text_type) -> str:
+        return fix_pronunciation(text, fixes)
+
+    transforms = [("*", strip_end_call), ("*", pronounce), ("*", meter.count)]
 
     if PROVIDER == "sarvam":
         from pipecat.services.sarvam.tts import SarvamTTSService, SarvamTTSSettings
