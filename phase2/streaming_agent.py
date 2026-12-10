@@ -42,6 +42,8 @@ from call_ender import CallEnder  # noqa: E402
 from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
 from hedged_llm import HedgedGoogleLLMService  # noqa: E402
 from interruptions import WordsInterruptStrategy  # noqa: E402
+from silence import SILENCE_TIMEOUT, SilenceHandler  # noqa: E402
+from turn_end import TurnEndStrategy  # noqa: E402
 from llm import AGENT_NAME  # noqa: E402
 from turn_monitor import TurnMonitor  # noqa: E402
 
@@ -70,7 +72,7 @@ load_dotenv()
 
 def build_pipeline(
     language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True,
-    meter: CreditMeter | None = None, greeting: str | None = None,
+    meter: CreditMeter | None = None, greeting: str | None = None, silence: bool = True,
 ) -> Pipeline:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
@@ -134,12 +136,20 @@ def build_pipeline(
             user_turn_stop_timeout=float(os.getenv("USER_TURN_STOP_TIMEOUT", "1.5")),
             # Step 2.5: who may cut Sneha off. Only real WORDS ("wait", "that's
             # wrong") - not coughs, noise, "mm-hmm" or "haan" (interruptions.py).
-            # stop=None keeps Pipecat's default end-of-turn detection (smart-turn).
-            user_turn_strategies=UserTurnStrategies(start=[
-                WordsInterruptStrategy(lang.backchannel_words, lang.interrupt_words),
-            ]),
+            # Step 2.6: end-of-turn = Pipecat's smart-turn + our two timing rules:
+            # wait longer during numbers, end sooner after "Shashank." (turn_end.py).
+            user_turn_strategies=UserTurnStrategies(
+                start=[WordsInterruptStrategy(lang.backchannel_words, lang.interrupt_words)],
+                stop=[TurnEndStrategy(
+                    context, lang.number_request_words, lang.number_words)],
+            ),
+            # Step 2.6: Pipecat's idle detector - fires after this many seconds of
+            # quiet once Sneha stops speaking (0 = off). What she SAYS: silence.py.
+            user_idle_timeout=SILENCE_TIMEOUT if silence else 0,
         ),
     )
+    if silence:
+        SilenceHandler(context, lang).attach(aggregators.user())   # 🤫 "are you still there?"
 
     # 💾 The recorder must sit AFTER audio_out: only there does it see both the
     # caller's audio (flowing down from the mic) and the agent's (played audio).

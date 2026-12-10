@@ -14,8 +14,9 @@ Three jobs, all about the TTS (text -> speech) part of the pipeline:
    recordings/tts_usage.json, and the call summary prints e.g.
        🔊 this call: 1,140 chars ≈ ₹3.42 | sarvam total: 9,870 chars ≈ ₹29.61 of ₹100
 
-3. PRE-RECORDED GREETING - the greeting is the same on every call, so paying to
-   synthesize it every time is waste. greeting_audio() makes it ONCE, saves it to
+3. PRE-RECORDED FIXED PHRASES - the greeting (and "are you still there?") are the
+   same on every call, so paying to synthesize them every time is waste.
+   phrase_audio() makes each ONCE, saves it to
    recordings/cache/, and every later call plays the file for free. The cache
    file name includes provider + voice + speed + text, so changing any of them
    makes a fresh recording automatically.
@@ -161,12 +162,13 @@ def synthesize_once(text: str, lang, speaker: str | None = None) -> bytes:
                       speed=CARTESIA_SPEED).audio.tobytes()
 
 
-def greeting_audio(text: str, lang) -> tuple[bytes, bool]:
-    """The greeting as audio. Returns (pcm, made_now). Pays only the first time."""
+def phrase_audio(text: str, lang, name: str = "phrase") -> tuple[bytes, bool]:
+    """A FIXED phrase (greeting, "are you still there?", ...) as audio.
+    Returns (pcm, made_now). Pays only the first time; later calls read the file."""
     voice = SARVAM_SPEAKER if PROVIDER == "sarvam" else CARTESIA_VOICE
     speed = SARVAM_PACE if PROVIDER == "sarvam" else CARTESIA_SPEED
     key = hashlib.sha1(f"{PROVIDER}|{voice}|{speed}|{text}".encode()).hexdigest()[:12]
-    path = CACHE_DIR / f"greeting_{PROVIDER}_{lang.code}_{key}.wav"
+    path = CACHE_DIR / f"{name}_{PROVIDER}_{lang.code}_{key}.wav"
 
     if path.exists():
         with wave.open(str(path)) as w:
@@ -181,3 +183,7 @@ def greeting_audio(text: str, lang) -> tuple[bytes, bool]:
         w.writeframes(pcm)
     add_to_total(PROVIDER, len(text))
     return pcm, True
+
+
+def greeting_audio(text: str, lang) -> tuple[bytes, bool]:
+    return phrase_audio(text, lang, "greeting")

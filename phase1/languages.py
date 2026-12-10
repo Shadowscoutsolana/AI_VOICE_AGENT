@@ -40,6 +40,12 @@ class LanguageConfig:
     backchannel_words: tuple[str, ...] = ()
     # ...and any of these DOES stop her, even alone ("Stop.", "Wait.").
     interrupt_words: tuple[str, ...] = ()
+    # Step 2.6 "patient mode" - if the agent's last line asked for one of these
+    # (order number, phone, OTP)...
+    number_request_words: tuple[str, ...] = ()
+    # ...and the caller's words so far END in a digit or one of these, they're
+    # probably still reading it out - wait longer before replying.
+    number_words: tuple[str, ...] = ()
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -53,11 +59,12 @@ LANGUAGES: dict[str, LanguageConfig] = {
         greeting="Hi, thanks for calling! I'm {agent_name}. "
                  "For verification, can I know your name, please?",
         still_there="Are you still there?",
-        goodbye_silent="It seems we've lost the connection. Thank you for calling, goodbye!",
+        goodbye_silent="I think the line is disconnected. Thank you for calling, have a nice day!",
         error_fallback="Sorry, I'm having a little trouble right now. Could you please repeat that?",
         verification_question="For verification, can I know your name, please?",
         prompt_rules="Always reply in English.",
-        closing_phrases=("thank you", "thanks", "bye", "that's all", "that is all",
+        closing_phrases=("thank you", "thanks", "bye", "cut the call", "end the call",
+                         "hang up", "disconnect", "that's all", "that is all",
                          "nothing else", "that's it"),
         # Said WHILE LISTENING ("go on, I'm with you"). Careful: a word listed here can
         # never count towards stopping her, so only listening sounds belong here.
@@ -85,6 +92,13 @@ LANGUAGES: dict[str, LanguageConfig] = {
             "repeat", "slow down", "too fast",
             "ruko", "nahi", "nahin", "suniye", "suno", "arre", "kya",
         ),
+        number_request_words=(
+            "number", "order id", "digits", "otp", "pin", "code", "phone", "mobile",
+        ),
+        number_words=(
+            "zero", "oh", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "double", "triple",
+        ),
     ),
     "hi": LanguageConfig(
         code="hi",
@@ -95,7 +109,7 @@ LANGUAGES: dict[str, LanguageConfig] = {
         greeting="नमस्ते! कॉल करने के लिए धन्यवाद। मैं {agent_name} हूँ। "
                  "Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
         still_there="क्या आप लाइन पर हैं?",
-        goodbye_silent="लगता है कनेक्शन टूट गया है। कॉल करने के लिए धन्यवाद, नमस्ते!",
+        goodbye_silent="लगता है लाइन कट गई है। कॉल करने के लिए धन्यवाद, आपका दिन शुभ हो!",
         error_fallback="माफ़ कीजिए, मुझे थोड़ी दिक्कत हो रही है। क्या आप फिर से बता सकते हैं?",
         verification_question="Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
         prompt_rules="""\
@@ -109,7 +123,8 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
   (सकती हूँ, रही हूँ, करूँगी, समझ गई), never masculine forms (सकता, रहा, करूँगा).
 - If the caller speaks pure English, you may reply in simple English.""",
         # Deepgram "multi" may write Hindi in Devanagari OR Latin letters - list both.
-        closing_phrases=("धन्यवाद", "शुक्रिया", "बाय", "बस इतना ही", "और कुछ नहीं",
+        closing_phrases=("धन्यवाद", "शुक्रिया", "बाय", "कॉल काट", "फोन रख", "फ़ोन रख",
+                         "call cut", "call kaat", "phone rakh", "बस इतना ही", "और कुछ नहीं",
                          "dhanyavaad", "dhanyawad", "shukriya", "bas itna hi",
                          "thank you", "thanks", "bye"),
         # Said WHILE LISTENING. Not "ना": it's also a tag word ("हाँ ना?").
@@ -134,6 +149,17 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
             "ruko", "rukiye", "ruk", "ek minute", "ek second", "nahi", "nahin", "suniye",
             "suno", "arre", "are", "kya", "matlab", "lekin", "dheere",
             "stop", "wait", "hold on", "sorry", "no", "hello", "what", "actually",
+        ),
+        number_request_words=(
+            "नंबर", "नम्बर", "number", "अंक", "ओटीपी", "otp", "पिन", "pin", "कोड", "code",
+            "फ़ोन", "फोन", "मोबाइल", "order id",
+        ),
+        number_words=(
+            "शून्य", "ज़ीरो", "जीरो", "एक", "दो", "तीन", "चार", "पाँच", "पांच", "छह", "छः",
+            "सात", "आठ", "नौ", "डबल", "ट्रिपल",
+            "zero", "ek", "do", "teen", "char", "chaar", "paanch", "panch", "chhe",
+            "saat", "aath", "nau", "double", "triple",
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
         ),
     ),
 }
