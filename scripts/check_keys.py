@@ -5,7 +5,8 @@ Verifies that each API key in .env works, WITHOUT printing the keys.
 Each check makes one free, read-only request:
   - LLM       : look up the configured model for LLM_PROVIDER (gemini or anthropic)
   - Deepgram  : list our projects
-  - Cartesia  : list available voices
+  - Voice     : TTS_PROVIDER=sarvam -> empty request (rejected, 0 credits)
+                TTS_PROVIDER=cartesia -> list available voices
 
 Run from the project root:
     python scripts/check_keys.py
@@ -129,11 +130,32 @@ def check_cartesia() -> tuple[bool, str]:
     )
 
 
+def check_sarvam() -> tuple[bool, str]:
+    """Costs NOTHING: we send an EMPTY text-to-speech request on purpose.
+    Valid key -> Sarvam rejects the empty body (400/422) without speaking anything.
+    Wrong key -> 401/403. (Sarvam bills per character spoken; zero characters = free.)"""
+    key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not key:
+        return False, "SARVAM_API_KEY is empty in .env"
+    try:
+        r = httpx.post("https://api.sarvam.ai/text-to-speech",
+                       headers={"api-subscription-key": key}, json={}, timeout=TIMEOUT)
+    except httpx.HTTPError as e:
+        return False, f"could not reach Sarvam: {type(e).__name__}"
+    if r.status_code in (400, 422):
+        return True, f"key {mask(key)} OK (empty test request, no credits used)"
+    if r.status_code in (401, 403):
+        return False, f"key {mask(key)} rejected ({r.status_code}) - check you copied it fully"
+    return False, f"unexpected HTTP {r.status_code}: {r.text[:120]}"
+
+
 def main() -> int:
+    # Only check the voice provider we actually use (TTS_PROVIDER in .env).
+    tts = os.getenv("TTS_PROVIDER", "sarvam").strip().lower()
     checks = {
         f"LLM: {os.getenv('LLM_PROVIDER', 'gemini'):<10}": check_llm,
         "Deepgram  (STT)": check_deepgram,
-        "Cartesia  (TTS)": check_cartesia,
+        f"{tts.capitalize():<9} (TTS)": check_sarvam if tts == "sarvam" else check_cartesia,
     }
     all_ok = True
     for name, fn in checks.items():

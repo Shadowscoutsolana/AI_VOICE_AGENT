@@ -23,6 +23,7 @@ class LanguageConfig:
     name: str
     stt_language: str       # Deepgram language parameter
     tts_language: str       # Cartesia language parameter
+    sarvam_language: str    # Sarvam language parameter ("en-IN" / "hi-IN")
     # Fixed phrases spoken by CODE (instant, always on-script)
     greeting: str
     still_there: str
@@ -35,6 +36,10 @@ class LanguageConfig:
     # Words that mean the CALLER is closing the call ("thank you", "bye").
     # If the agent says goodbye right after these, it hangs up at once (Phase 2).
     closing_phrases: tuple[str, ...] = ()
+    # Step 2.5 - while the agent speaks, these DON'T stop her ("I'm listening, go on")...
+    backchannel_words: tuple[str, ...] = ()
+    # ...and any of these DOES stop her, even alone ("Stop.", "Wait.").
+    interrupt_words: tuple[str, ...] = ()
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -43,21 +48,52 @@ LANGUAGES: dict[str, LanguageConfig] = {
         name="English",
         stt_language="en",
         tts_language="en",
-        greeting="Hello! Thanks for calling. For verification, can I know your name?",
+        sarvam_language="en-IN",
+        # {agent_name} is filled in by the code (AGENT_NAME in .env)
+        greeting="Hi, thanks for calling! I'm {agent_name}. "
+                 "For verification, can I know your name, please?",
         still_there="Are you still there?",
         goodbye_silent="It seems we've lost the connection. Thank you for calling, goodbye!",
         error_fallback="Sorry, I'm having a little trouble right now. Could you please repeat that?",
-        verification_question="Could I get your name first, please?",
+        verification_question="For verification, can I know your name, please?",
         prompt_rules="Always reply in English.",
         closing_phrases=("thank you", "thanks", "bye", "that's all", "that is all",
                          "nothing else", "that's it"),
+        # Said WHILE LISTENING ("go on, I'm with you"). Careful: a word listed here can
+        # never count towards stopping her, so only listening sounds belong here.
+        backchannel_words=(
+            # sounds
+            "mm", "mmm", "hmm", "hm", "mhm", "mhmm", "mm-hmm", "uh-huh", "uh", "uhh", "um",
+            "umm", "ah", "aha", "oh", "ohh", "ooh", "wow",
+            # agreeing / following
+            "okay", "ok", "okey", "kay", "yeah", "yea", "ya", "yah", "yes", "yep", "yup",
+            "right", "alright", "all", "sure", "fine", "good", "great", "cool", "nice",
+            "true", "exactly", "correct", "really", "indeed", "of", "course",
+            "i", "see", "got", "it", "understood", "understand", "makes", "sense",
+            "go", "on", "and", "so", "well", "thank", "thanks", "you",
+            # Indian English listeners mix in Hindi
+            "haan", "han", "ha", "haanji", "ji", "achha", "accha", "acha", "theek", "thik",
+            "hai",
+            # what Deepgram writes for a cough / breath
+            "10", "the", "a",
+        ),
+        # Any ONE of these stops her ("Stop.", "Wait.", "What?").
+        interrupt_words=(
+            "stop", "wait", "hold", "hold on", "hang on", "one sec", "one second",
+            "one moment", "just a moment", "excuse me", "sorry", "pardon", "what",
+            "no", "nope", "nah", "not", "actually", "hello", "hey", "listen", "but",
+            "repeat", "slow down", "too fast",
+            "ruko", "nahi", "nahin", "suniye", "suno", "arre", "kya",
+        ),
     ),
     "hi": LanguageConfig(
         code="hi",
         name="Hindi (Hinglish)",
         stt_language="multi",
         tts_language="hi",
-        greeting="नमस्ते! कॉल करने के लिए धन्यवाद। Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
+        sarvam_language="hi-IN",
+        greeting="नमस्ते! कॉल करने के लिए धन्यवाद। मैं {agent_name} हूँ। "
+                 "Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
         still_there="क्या आप लाइन पर हैं?",
         goodbye_silent="लगता है कनेक्शन टूट गया है। कॉल करने के लिए धन्यवाद, नमस्ते!",
         error_fallback="माफ़ कीजिए, मुझे थोड़ी दिक्कत हो रही है। क्या आप फिर से बता सकते हैं?",
@@ -76,6 +112,29 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
         closing_phrases=("धन्यवाद", "शुक्रिया", "बाय", "बस इतना ही", "और कुछ नहीं",
                          "dhanyavaad", "dhanyawad", "shukriya", "bas itna hi",
                          "thank you", "thanks", "bye"),
+        # Said WHILE LISTENING. Not "ना": it's also a tag word ("हाँ ना?").
+        backchannel_words=(
+            # Devanagari
+            "हाँ", "हां", "हा", "हाँजी", "हांजी", "जी", "हम्म", "हम", "हूँ", "हुं", "उम्म",
+            "अच्छा", "अच्छाजी", "ठीक", "है", "ओके", "ओह", "सही", "बिल्कुल", "बढ़िया",
+            "समझ", "गया", "गई", "गयी", "चलो", "थैंक", "यू", "शुक्रिया", "धन्यवाद",
+            # Latin letters (Deepgram "multi" writes Hindi either way)
+            "haan", "han", "haa", "ha", "haanji", "ji", "hmm", "hm", "mm", "mm-hmm", "uh",
+            "um", "achha", "accha", "acha", "theek", "thik", "hai", "sahi", "bilkul",
+            "badhiya", "samajh", "gaya", "gayi", "chalo", "okay", "ok", "yeah", "yes",
+            "right", "thank", "you", "thanks", "shukriya", "dhanyavaad",
+            # what Deepgram writes for a cough / breath
+            "10",
+        ),
+        # Any ONE of these stops her.
+        interrupt_words=(
+            "रुको", "रुकिए", "रुकिये", "रुक", "रुकें", "एक मिनट", "एक सेकंड", "नहीं", "नही",
+            "सुनिए", "सुनिये", "सुनो", "अरे", "क्या", "मतलब", "लेकिन", "सॉरी", "माफ़",
+            "हेलो", "हैलो", "धीरे",
+            "ruko", "rukiye", "ruk", "ek minute", "ek second", "nahi", "nahin", "suniye",
+            "suno", "arre", "are", "kya", "matlab", "lekin", "dheere",
+            "stop", "wait", "hold on", "sorry", "no", "hello", "what", "actually",
+        ),
     ),
 }
 

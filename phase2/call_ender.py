@@ -101,6 +101,15 @@ class CallEnder(FrameProcessor):
                 self._hangup_in = self._after_thanks   # caller said thanks/bye -> now
             else:
                 self._hangup_in = self._wait           # Sneha's idea -> give a chance
+            # Safety net: a reply that is ONLY the tag has nothing to speak, so
+            # "bot stopped speaking" never comes - start the countdown right away
+            # (live test: the call hung in silence for 17 s).
+            if (self._hangup_in is not None and not self._timer
+                    and not self._reply.replace(END_CALL_MARKER, "").strip()):
+                print(f"⏳  silent goodbye (tag only) - hanging up in {self._wait:.1f} s "
+                      "unless you speak", flush=True)
+                self._hangup_in = self._wait
+                self._timer = self.create_task(self._hang_up_later(self._wait))
 
         # 2. Goodbye finished playing -> start the countdown.
         elif (isinstance(frame, BotStoppedSpeakingFrame)

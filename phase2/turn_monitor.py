@@ -130,8 +130,11 @@ class TurnMonitor(BaseObserver):
                 self._first_token = t             # 🧠 Gemini's first word
 
         elif isinstance(f, TTSAudioRawFrame):
-            if self._turn_end is not None and self._first_audio is None:
-                self._first_audio = t             # 🔊 Cartesia's first audio chunk
+            # Only audio AFTER this reply's first word counts: right after an
+            # interruption, leftover audio of the cancelled reply can still arrive.
+            if (self._turn_end is not None and self._first_audio is None
+                    and self._first_token is not None and t >= self._first_token):
+                self._first_audio = t             # 🔊 the TTS's first audio chunk
 
         elif isinstance(f, MetricsFrame):
             # Pipecat's own stopwatch (enable_metrics=True). Cartesia's TTFB =
@@ -182,7 +185,7 @@ class TurnMonitor(BaseObserver):
         tts = ""
         if self._tts_ttfb is not None:
             self.tts_ttfbs.append(self._tts_ttfb)
-            tts = f"  (Cartesia TTFB {self._tts_ttfb:.2f} s, rest = waiting for a full sentence)"
+            tts = f"  (TTS TTFB {self._tts_ttfb:.2f} s, rest = waiting for a full sentence)"
         pad = " " * 28
         self._line(
             f"{pad}🧠 LLM first word     {llm:.2f} s\n"
@@ -203,6 +206,6 @@ class TurnMonitor(BaseObserver):
             lines += (
                 f"\n   after the turn ended: LLM first word avg {avg(self.llm_waits):.2f}s"
                 f" | first word -> audio avg {avg(self.text_to_audio):.2f}s"
-                + (f" (Cartesia TTFB avg {avg(self.tts_ttfbs):.2f}s)" if self.tts_ttfbs else "")
+                + (f" (TTS TTFB avg {avg(self.tts_ttfbs):.2f}s)" if self.tts_ttfbs else "")
             )
         return lines

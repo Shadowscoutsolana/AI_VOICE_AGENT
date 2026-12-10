@@ -1,0 +1,183 @@
+"""
+voice.py - Phase 2: Sneha's voice, switchable between providers, with a credit meter
+
+Three jobs, all about the TTS (text -> speech) part of the pipeline:
+
+1. PROVIDER SWITCH - TTS_PROVIDER in .env picks the voice service:
+       sarvam   -> Sarvam AI "Bulbul v3" (Indian company; English + Hindi)   [default]
+       cartesia -> Cartesia "Sonic 3" (what we used until the free credits ran out)
+   The rest of the agent never names a provider - same idea as LLM_PROVIDER.
+
+2. CREDIT METER - voice services bill per CHARACTER spoken. Every piece of text
+   sent to the TTS passes through count() (a Pipecat "text transform"), so we
+   know exactly what each call cost. The running total lives in
+   recordings/tts_usage.json, and the call summary prints e.g.
+       🔊 this call: 1,140 chars ≈ ₹3.42 | sarvam total: 9,870 chars ≈ ₹29.61 of ₹100
+
+3. PRE-RECORDED GREETING - the greeting is the same on every call, so paying to
+   synthesize it every time is waste. greeting_audio() makes it ONCE, saves it to
+   recordings/cache/, and every later call plays the file for free. The cache
+   file name includes provider + voice + speed + text, so changing any of them
+   makes a fresh recording automatically.
+"""
+
+import base64
+import hashlib
+import io
+import json
+import os
+import sys
+import wave
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "phase1"))
+from call_ender import strip_end_call  # noqa: E402
+
+USAGE_FILE = ROOT / "recordings" / "tts_usage.json"
+CACHE_DIR = ROOT / "recordings" / "cache"
+SAMPLE_RATE = 24000   # both providers default to 24 kHz
+
+PROVIDER = os.getenv("TTS_PROVIDER", "sarvam").strip().lower()
+
+# Sarvam settings (step 2 picks the voice by ear)
+SARVAM_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
+SARVAM_SPEAKER = os.getenv("SARVAM_SPEAKER", "ritu")   # picked by ear 2026-12-10
+SARVAM_PACE = float(os.getenv("SARVAM_PACE", "1.0"))      # 0.5 - 2.0
+# Price per 10,000 characters, and the budget we must stay inside (₹).
+PRICE_PER_10K = {"sarvam": float(os.getenv("SARVAM_PRICE_PER_10K", "30")),
+                 "cartesia": float(os.getenv("CARTESIA_PRICE_PER_10K", "0"))}
+BUDGET = {"sarvam": float(os.getenv("SARVAM_BUDGET", "100"))}
+
+# Cartesia settings (unchanged from before)
+CARTESIA_VOICE = os.getenv("TTS_VOICE_ID", "6b02ffe5-e3cb-48c0-a023-c72f85953375")  # Sneha
+CARTESIA_SPEED = float(os.getenv("TTS_SPEED", "0.9"))
+
+
+# ---------------------------------------------------------------- credit meter
+class CreditMeter:
+    """Counts characters sent to the voice service (= what we're billed for)."""
+
+    def __init__(self, provider: str = PROVIDER):
+        self.provider = provider
+        self.call_chars = 0
+
+    async def count(self, text: str, _text_type) -> str:
+        """Pipecat text transform: sees every piece of text right before it's spoken."""
+        self.call_chars += len(text.strip())
+        return text   # unchanged - we only look
+
+    def cost(self, chars: int) -> float:
+        return chars / 10_000 * PRICE_PER_10K.get(self.provider, 0)
+
+    def save_and_report(self) -> str:
+        """Add this call to the running total on disk; return the summary line."""
+        totals = {}
+        try:
+            totals = json.loads(USAGE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        total = totals.get(self.provider, 0) + self.call_chars
+        totals[self.provider] = total
+        USAGE_FILE.parent.mkdir(exist_ok=True)
+        USAGE_FILE.write_text(json.dumps(totals, indent=2), encoding="utf-8")
+
+        line = (f"🔊 this call: {self.call_chars:,} chars ≈ ₹{self.cost(self.call_chars):.2f}"
+                f" | {self.provider} total: {total:,} chars ≈ ₹{self.cost(total):.2f}")
+        if self.provider in BUDGET:
+            line += f" of ₹{BUDGET[self.provider]:.0f}"
+        return line
+
+
+def add_to_total(provider: str, chars: int) -> None:
+    """For spending outside a call (e.g. making the greeting file once)."""
+    m = CreditMeter(provider)
+    m.call_chars = chars
+    m.save_and_report()
+
+
+# ---------------------------------------------------------------- TTS service
+def create_tts(lang, meter: CreditMeter):
+    """The voice service for this call. Every text passes two transforms first:
+    strip [END_CALL] (never spoken), then the credit meter (counts what IS spoken)."""
+    transforms = [("*", strip_end_call), ("*", meter.count)]
+
+    if PROVIDER == "sarvam":
+        from pipecat.services.sarvam.tts import SarvamTTSService, SarvamTTSSettings
+        return SarvamTTSService(
+            api_key=os.environ["SARVAM_API_KEY"],
+            sample_rate=SAMPLE_RATE,
+            settings=SarvamTTSSettings(
+                model=SARVAM_MODEL,
+                voice=SARVAM_SPEAKER,
+                language=lang.sarvam_language,
+                pace=SARVAM_PACE,
+            ),
+            text_transforms=transforms,
+        )
+
+    if PROVIDER == "cartesia":
+        from pipecat.services.cartesia.tts import (
+            CartesiaTTSService, CartesiaTTSSettings, GenerationConfig)
+        return CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            sample_rate=SAMPLE_RATE,
+            settings=CartesiaTTSSettings(
+                model=os.getenv("TTS_MODEL", "sonic-3"),
+                voice=CARTESIA_VOICE,
+                language=lang.tts_language,
+                # 1.0 felt rushed, 0.9 felt slow - pick with voice_speed_samples.py
+                generation_config=GenerationConfig(speed=CARTESIA_SPEED),
+            ),
+            text_transforms=transforms,
+        )
+
+    raise ValueError(f"unknown TTS_PROVIDER '{PROVIDER}' (use 'sarvam' or 'cartesia')")
+
+
+# ---------------------------------------------------------------- fixed phrases
+def synthesize_once(text: str, lang, speaker: str | None = None) -> bytes:
+    """One plain (non-streaming) request -> raw 16-bit mono PCM at SAMPLE_RATE.
+    speaker overrides SARVAM_SPEAKER (used to compare voices)."""
+    if PROVIDER == "sarvam":
+        r = httpx.post(
+            "https://api.sarvam.ai/text-to-speech",
+            headers={"api-subscription-key": os.environ["SARVAM_API_KEY"]},
+            json={"text": text, "target_language_code": lang.sarvam_language,
+                  "speaker": speaker or SARVAM_SPEAKER, "model": SARVAM_MODEL,
+                  "pace": SARVAM_PACE,
+                  "speech_sample_rate": SAMPLE_RATE},
+            timeout=30,
+        )
+        r.raise_for_status()
+        wav_bytes = base64.b64decode(r.json()["audios"][0])   # Sarvam returns a WAV file
+        with wave.open(io.BytesIO(wav_bytes)) as w:
+            return w.readframes(w.getnframes())
+
+    from tts import synthesize   # phase1 Cartesia helper
+    return synthesize(text, sample_rate=SAMPLE_RATE, language=lang.tts_language,
+                      speed=CARTESIA_SPEED).audio.tobytes()
+
+
+def greeting_audio(text: str, lang) -> tuple[bytes, bool]:
+    """The greeting as audio. Returns (pcm, made_now). Pays only the first time."""
+    voice = SARVAM_SPEAKER if PROVIDER == "sarvam" else CARTESIA_VOICE
+    speed = SARVAM_PACE if PROVIDER == "sarvam" else CARTESIA_SPEED
+    key = hashlib.sha1(f"{PROVIDER}|{voice}|{speed}|{text}".encode()).hexdigest()[:12]
+    path = CACHE_DIR / f"greeting_{PROVIDER}_{lang.code}_{key}.wav"
+
+    if path.exists():
+        with wave.open(str(path)) as w:
+            return w.readframes(w.getnframes()), False
+
+    pcm = synthesize_once(text, lang)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(pcm)
+    add_to_total(PROVIDER, len(text))
+    return pcm, True

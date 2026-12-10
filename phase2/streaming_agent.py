@@ -38,12 +38,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
-from call_ender import CallEnder, strip_end_call  # noqa: E402
+from call_ender import CallEnder  # noqa: E402
+from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
 from hedged_llm import HedgedGoogleLLMService  # noqa: E402
+from interruptions import WordsInterruptStrategy  # noqa: E402
+from llm import AGENT_NAME  # noqa: E402
 from turn_monitor import TurnMonitor  # noqa: E402
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
 from pipecat.audio.vad.vad_analyzer import VADParams  # noqa: E402
+from pipecat.frames.frames import OutputAudioRawFrame  # noqa: E402
+from pipecat.turns.user_turn_strategies import UserTurnStrategies  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
@@ -52,11 +57,6 @@ from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
-)
-from pipecat.services.cartesia.tts import (  # noqa: E402
-    CartesiaTTSService,
-    CartesiaTTSSettings,
-    GenerationConfig,
 )
 from pipecat.services.deepgram.stt import DeepgramSTTService, DeepgramSTTSettings  # noqa: E402
 from pipecat.services.google.llm import GoogleLLMSettings  # noqa: E402
@@ -67,18 +67,21 @@ from pipecat.transports.local.audio import (  # noqa: E402
 
 load_dotenv()
 
-SNEHA = "6b02ffe5-e3cb-48c0-a023-c72f85953375"
-
 
 def build_pipeline(
-    language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True
+    language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True,
+    meter: CreditMeter | None = None, greeting: str | None = None,
 ) -> Pipeline:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
     the real mic/speaker, a test's fake mic, or (Phase 5) a phone line - same agent.
     record=True saves the call to recordings/call_<time>.wav + .txt for review.
+    meter counts the characters sent to the (paid) voice service.
+    greeting = what Sneha already said at the start (played from a file), so the
+    conversation memory begins with it and Gemini knows she asked for the name.
     """
     lang = get_language(language)
+    meter = meter or CreditMeter()
 
     # 📝 Streaming STT: audio goes up a WebSocket continuously while you talk.
     stt = DeepgramSTTService(
@@ -105,20 +108,10 @@ def build_pipeline(
         ),
     )
 
-    # 🔊 Streaming TTS: Cartesia starts speaking as soon as a sentence is complete.
-    tts = CartesiaTTSService(
-        api_key=os.environ["CARTESIA_API_KEY"],
-        settings=CartesiaTTSSettings(
-            model=os.getenv("TTS_MODEL", "sonic-3"),
-            voice=os.getenv("TTS_VOICE_ID", SNEHA),
-            language=lang.tts_language,
-            # Speaking pace: 1.0 = Cartesia default, which felt rushed on a
-            # support call ("why are you speaking so fast?"). Range 0.6 - 1.5.
-            generation_config=GenerationConfig(speed=float(os.getenv("TTS_SPEED", "0.9"))),
-        ),
-        # Remove [END_CALL] from every piece of text before it's spoken.
-        text_transforms=[("*", strip_end_call)],
-    )
+    # 🔊 Streaming TTS: speaks as soon as a sentence is complete. Which company's
+    # voice (Sarvam / Cartesia) is TTS_PROVIDER in .env - see voice.py. It also
+    # strips [END_CALL] and counts the characters we're billed for.
+    tts = create_tts(lang, meter)
 
     # 👂 The conversation memory + turn detection, in two layers:
     #   1. Silero VAD (ML): "is this human speech?" - notices a short pause (stop_secs).
@@ -130,7 +123,8 @@ def build_pipeline(
     # Safety net: if smart-turn thinks you're NOT finished, Pipecat waits up to
     # user_turn_stop_timeout before replying anyway. The default (5 s) caused 5+ s
     # waits in testing when smart-turn misjudged a finished sentence - far too long.
-    context = LLMContext()
+    context = LLMContext(
+        messages=[{"role": "assistant", "content": greeting}] if greeting else None)
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -138,6 +132,12 @@ def build_pipeline(
                 stop_secs=float(os.getenv("VAD_STOP_SECS", "0.2")),
             )),
             user_turn_stop_timeout=float(os.getenv("USER_TURN_STOP_TIMEOUT", "1.5")),
+            # Step 2.5: who may cut Sneha off. Only real WORDS ("wait", "that's
+            # wrong") - not coughs, noise, "mm-hmm" or "haan" (interruptions.py).
+            # stop=None keeps Pipecat's default end-of-turn detection (smart-turn).
+            user_turn_strategies=UserTurnStrategies(start=[
+                WordsInterruptStrategy(lang.backchannel_words, lang.interrupt_words),
+            ]),
         ),
     )
 
@@ -160,7 +160,7 @@ def build_pipeline(
 
 async def main(language: str) -> None:
     lang = get_language(language)
-    print(f"\n📞 Streaming agent (Pipecat) - {lang.name}. Start talking! Ctrl+C to hang up.")
+    print(f"\n📞 Streaming agent (Pipecat) - {lang.name}. Sneha will greet you. Ctrl+C to hang up.")
     print("   🎧 Use headphones, or Sneha will hear herself and interrupt herself.\n")
 
     # 🎤🔈 Mic + speaker on this computer. (Phase 5 swaps this for a phone line.)
@@ -168,7 +168,17 @@ async def main(language: str) -> None:
         audio_in_enabled=True,
         audio_out_enabled=True,
     ))
-    pipeline = build_pipeline(language, transport.input(), transport.output())
+    # 👋 Sneha speaks FIRST - a caller who just connected waits to hear someone.
+    # The greeting never changes, so it's synthesized ONCE and saved (voice.py);
+    # every later call plays the file = no voice credits spent on it.
+    greeting = lang.greeting.format(agent_name=AGENT_NAME)
+    greeting_pcm, made_now = greeting_audio(greeting, lang)
+    if made_now:
+        print(f"   (greeting recorded once with {PROVIDER}: {len(greeting)} chars - free from now on)")
+
+    meter = CreditMeter()
+    pipeline = build_pipeline(language, transport.input(), transport.output(),
+                              meter=meter, greeting=greeting)
 
     # 👀 Step 2.3: the turn monitor prints how each of your turns was detected, live.
     monitor = TurnMonitor()
@@ -179,10 +189,15 @@ async def main(language: str) -> None:
     )
     runner = WorkerRunner(handle_sigint=True)
     await runner.add_workers(worker)   # async! without await the worker never starts
+
+    # The saved greeting goes straight to the speaker (it's already audio).
+    await worker.queue_frames([OutputAudioRawFrame(
+        audio=greeting_pcm, sample_rate=SAMPLE_RATE, num_channels=1)])
     try:
         await runner.run()
     finally:                           # print even if the shutdown isn't clean
         print("\n" + monitor.summary(), flush=True)
+        print(meter.save_and_report(), flush=True)   # 💰 what this call cost
 
 
 if __name__ == "__main__":
