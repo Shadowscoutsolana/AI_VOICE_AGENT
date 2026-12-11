@@ -36,11 +36,15 @@ from loguru import logger
 # Reuse Phase 1's prompt + language settings - same agent, new plumbing.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase1"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase3"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "phase4"))
 from languages import get_language  # noqa: E402
 from llm import build_system_prompt  # noqa: E402
 from business import Business, BusinessError, load_business  # noqa: E402  (Phase 3)
 from knowledge_base import KnowledgeBase  # noqa: E402
 from retriever import KnowledgeRetriever  # noqa: E402
+from orders import OrderStore, open_order_store  # noqa: E402  (Phase 4)
+from tool_pipeline import (  # noqa: E402
+    KnowledgeForToolRounds, ToolFiller, register_order_tools, tools_schema)
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
 from call_ender import CallEnder  # noqa: E402
 from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
@@ -77,6 +81,7 @@ def build_pipeline(
     language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True,
     meter: CreditMeter | None = None, greeting: str | None = None, silence: bool = True,
     business: Business | None = None, knowledge: bool = True,
+    orders: OrderStore | None = None, knowledge_base: KnowledgeBase | None = None,
 ) -> Pipeline:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
@@ -87,7 +92,13 @@ def build_pipeline(
     conversation memory begins with it and Gemini knows she asked for the name.
     business = which business this call is for (Phase 3: businesses/<id>/).
     knowledge=True: answer from the business's documents (Phase 3 RAG, retriever.py).
+    orders = the business's order database -> Sneha gets tools: look up / cancel an
+    order, open a ticket (Phase 4, phase4/tool_pipeline.py). None = talk only.
+    knowledge_base = an already-loaded knowledge base (see load_knowledge_base). None =
+    load it in the background when the call starts (fine for tests, NOT for real calls).
     """
+    if orders is not None and not knowledge:
+        raise ValueError("tools need the knowledge base (the tool rules refer to STORE INFO)")
     lang = get_language(language)
     business = business or load_business()
     meter = meter or CreditMeter()
@@ -114,7 +125,7 @@ def build_pipeline(
             system_instruction=build_system_prompt(
                 lang.code, agent_name=business.agent_name,
                 business_name=business.name, business_description=business.description,
-                knowledge=knowledge),
+                knowledge=knowledge, tools=orders is not None),
             temperature=0.4,
             max_tokens=300,
         ),
@@ -135,8 +146,10 @@ def build_pipeline(
     # Safety net: if smart-turn thinks you're NOT finished, Pipecat waits up to
     # user_turn_stop_timeout before replying anyway. The default (5 s) caused 5+ s
     # waits in testing when smart-turn misjudged a finished sentence - far too long.
+    # Phase 4: the tool list lives in the context - Gemini sees it on every request.
     context = LLMContext(
-        messages=[{"role": "assistant", "content": greeting}] if greeting else None)
+        messages=[{"role": "assistant", "content": greeting}] if greeting else None,
+        **({"tools": tools_schema()} if orders is not None else {}))
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -151,7 +164,8 @@ def build_pipeline(
             user_turn_strategies=UserTurnStrategies(
                 start=[WordsInterruptStrategy(lang.backchannel_words, lang.interrupt_words)],
                 stop=[TurnEndStrategy(
-                    context, lang.number_request_words, lang.number_words)],
+                    context, lang.number_request_words, lang.number_words,
+                    lang.order_words)],
             ),
             # Step 2.6: Pipecat's idle detector - fires after this many seconds of
             # quiet once Sneha stops speaking (0 = off). What she SAYS: silence.py.
@@ -165,10 +179,20 @@ def build_pipeline(
     # the 4 best sections. The knowledge base loads in the background (~6 s) while
     # Sneha says the greeting - see retriever.py.
     def open_knowledge_base() -> KnowledgeBase:
+        if knowledge_base is not None:
+            return knowledge_base
         kb = KnowledgeBase(business)
         print(f"   📚 knowledge base ready: {kb.sync()} ({kb.count()} sections)", flush=True)
         return kb
     retriever = [KnowledgeRetriever(open_knowledge_base, business.name)] if knowledge else []
+
+    # 🔧 Phase 4: the tools. Gemini asks for a call -> we run it on the order DB ->
+    # Gemini answers from the result (a 2nd round). Meanwhile a cached filler phrase
+    # plays, and the 2nd round gets this turn's STORE INFO again (tool_pipeline.py).
+    tool_round = []
+    if orders is not None:
+        register_order_tools(llm, orders, ToolFiller(context, lang))
+        tool_round = [KnowledgeForToolRounds(retriever[0])]
 
     # 💾 The recorder must sit AFTER audio_out: only there does it see both the
     # caller's audio (flowing down from the mic) and the agent's (played audio).
@@ -180,6 +204,7 @@ def build_pipeline(
         aggregators.user(),      # 👂 + context
         *retriever,              # 📚 look up the store's documents (Phase 3)
         llm,                     # 🧠
+        *tool_round,             # 🔧 STORE INFO again for the round after a tool call
         CallEnder(context, lang.closing_phrases),  # 📴 hang up after the goodbye
         tts,                     # 🔊
         audio_out,               # 🔈
@@ -188,7 +213,26 @@ def build_pipeline(
     ])
 
 
-async def main(language: str, business_id: str | None = None) -> None:
+def load_knowledge_base(business: Business) -> KnowledgeBase:
+    """Load the documents' search index BEFORE the call (fix found in the 4.3 live call).
+
+    Loading the 2 GB embedding model freezes Python for up to ~0.7 s at a time (measured:
+    735 ms + 474 ms stalls - .tmp/load_stall.py). Done during the greeting, the speaker
+    ran dry and the caller heard "can I know your ..... name". A phone server (Phase 5)
+    loads it ONCE at startup and shares it with every call. The warm-up search also makes
+    the caller's first question fast (it took 663 ms cold in that call, ~55 ms warm).
+    """
+    import time
+    t = time.perf_counter()
+    kb = KnowledgeBase(business)
+    report = kb.sync()
+    kb.search("where is my order", 1)                 # warm-up: first search is slow
+    print(f"   📚 knowledge base ready in {time.perf_counter() - t:.1f} s: {report} "
+          f"({kb.count()} sections)", flush=True)
+    return kb
+
+
+async def main(language: str, business_id: str | None = None, tools: bool = True) -> None:
     lang = get_language(language)
     # 🏢 Phase 3: who is Sneha working for on this call? (businesses/<id>/profile.yaml)
     business = load_business(business_id)
@@ -198,6 +242,13 @@ async def main(language: str, business_id: str | None = None) -> None:
     print(f"\n📞 {business.name} - streaming agent (Pipecat) - {lang.name}. "
           f"{business.agent_name} will greet you. Ctrl+C to hang up.")
     print("   🎧 Use headphones, or Sneha will hear herself and interrupt herself.\n")
+
+    # 🔧 Phase 4: the business's order database (rebuild: python phase4/seed_orders.py)
+    orders = open_order_store(business) if tools else None
+    if orders:
+        print(f"   🔧 tools on: order lookup / cancel / ticket ({orders.db_path.name})")
+    print("   📚 loading the knowledge base before the call...", flush=True)
+    kb = load_knowledge_base(business)
 
     # 🎤🔈 Mic + speaker on this computer. (Phase 5 swaps this for a phone line.)
     transport = LocalAudioTransport(LocalAudioTransportParams(
@@ -214,7 +265,8 @@ async def main(language: str, business_id: str | None = None) -> None:
 
     meter = CreditMeter()
     pipeline = build_pipeline(language, transport.input(), transport.output(),
-                              meter=meter, greeting=greeting, business=business)
+                              meter=meter, greeting=greeting, business=business, orders=orders,
+                              knowledge_base=kb)
 
     # 👀 Step 2.3: the turn monitor prints how each of your turns was detected, live.
     monitor = TurnMonitor()
@@ -241,6 +293,8 @@ if __name__ == "__main__":
     p.add_argument("--language", default=os.getenv("DEFAULT_LANGUAGE", "en"))
     p.add_argument("--business", default=None,
                    help="business folder under businesses/ (default: DEFAULT_BUSINESS in .env)")
+    p.add_argument("--no-tools", action="store_true",
+                   help="Phase 3 agent: talk only, no order lookup / cancel / tickets")
     p.add_argument("--debug", action="store_true", help="show all Pipecat logs")
     args = p.parse_args()
 
@@ -250,6 +304,6 @@ if __name__ == "__main__":
     logger.remove()
     logger.add(sys.stderr, level="DEBUG" if args.debug else "WARNING")
     try:
-        asyncio.run(main(args.language, args.business))
+        asyncio.run(main(args.language, args.business, tools=not args.no_tools))
     except KeyboardInterrupt:
         pass   # a second Ctrl+C: just exit (the recording is already saved as we go)

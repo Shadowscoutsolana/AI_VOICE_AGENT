@@ -112,6 +112,53 @@ def fix_pronunciation(text: str, fixes: dict[str, str]) -> str:
     return pattern.sub(lambda m: lookup[m.group(0).lower()], text)
 
 
+_NUMBER_NAMES = {
+    "en": "zero one two three four five six seven eight nine ten eleven twelve".split(),
+    "hi": "शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह".split(),
+}
+_DIGIT_WORD = {"en": "digit", "hi": "डिजिट"}
+_N_DIGIT = re.compile(r"\b(\d{1,2})\s*-?\s*digits?\b", re.IGNORECASE)
+_HYPHENED_DIGITS = re.compile(r"\b\d(?:\s*[-–]\s*\d){2,}\b")     # 5-4-2-2-6-1
+# "ticket number is 54, 27, 44": groups of digits right after "number"/"ticket"
+_CUED_ID = re.compile(r"\b(number|ticket|नंबर|टिकट)(\D{0,12}?)"
+                      r"(\d{2,}(?:(?:,\s*|\s+|\s*[-–]\s*)\d{2,4})*)", re.IGNORECASE)
+# a bare 5+ digit number that is not money: "order 41283095", "ticket 542744"
+_LONG_ID = re.compile(r"(?<![₹\d.,])(?<!Rs )(?<!Rs\. )\b\d{5,}\b"
+                      r"(?!\s*(?:rupees|rs\b|रुपये|रुपए))", re.IGNORECASE)
+MIN_ID_DIGITS = 5          # shorter numbers are quantities, sizes, days...
+
+
+def _one_by_one(digits: str) -> str:
+    return " ".join(re.findall(r"\d", digits))
+
+
+def speak_numbers(text: str, language: str = "en") -> str:
+    """Write numbers the way the voice should SAY them (found in the 4.3 live calls):
+      "8-digit order number"         -> "eight digit order number"   (Sarvam spelled out "digit")
+      "ticket 5-4-2-2-6-1"           -> "ticket 5 4 2 2 6 1"          (no hyphens to read out)
+      "ticket number is 54, 27, 44"  -> "... is 5 4 2 7 4 4"  (she said "fifty-four, twenty-
+                                        seven..." and the caller couldn't tell it was a number)
+      "order 41283095"               -> "order 4 1 2 8 3 0 9 5"  (not "forty-one million...")
+    Dates (2026-12-11), prices (₹1,298), sizes ("28, 30, 32") and amounts are untouched."""
+    names = _NUMBER_NAMES.get(language, _NUMBER_NAMES["en"])
+    word = _DIGIT_WORD.get(language, "digit")
+
+    def n_digit(m: re.Match) -> str:
+        n = int(m.group(1))
+        return f"{names[n] if n < len(names) else n} {word}"
+
+    def cued_id(m: re.Match) -> str:
+        digits = m.group(3)
+        if len(re.findall(r"\d", digits)) < MIN_ID_DIGITS:
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}{_one_by_one(digits)}"
+
+    text = _N_DIGIT.sub(n_digit, text)
+    text = _HYPHENED_DIGITS.sub(lambda m: _one_by_one(m.group(0)), text)
+    text = _CUED_ID.sub(cued_id, text)
+    return _LONG_ID.sub(lambda m: _one_by_one(m.group(0)), text)
+
+
 def create_tts(lang, meter: CreditMeter, pronunciations: dict[str, str] | None = None):
     """The voice service for this call. Every text passes three transforms first:
     strip [END_CALL] (never spoken), fix words the voice mispronounces (the business
@@ -120,7 +167,7 @@ def create_tts(lang, meter: CreditMeter, pronunciations: dict[str, str] | None =
     fixes = dict(pronunciations or {})
 
     async def pronounce(text: str, _text_type) -> str:
-        return fix_pronunciation(text, fixes)
+        return fix_pronunciation(speak_numbers(text, lang.code), fixes)
 
     transforms = [("*", strip_end_call), ("*", pronounce), ("*", meter.count)]
 

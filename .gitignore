@@ -23,3 +23,6 @@ Thumbs.db
 models/
 .tmp/
 index/
+
+# Per-business order databases (Phase 4) - rebuilt by phase4/seed_orders.py, changed by calls
+businesses/*/data/

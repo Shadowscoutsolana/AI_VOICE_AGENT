@@ -46,6 +46,13 @@ class LanguageConfig:
     # ...and the caller's words so far END in a digit or one of these, they're
     # probably still reading it out - wait longer before replying.
     number_words: tuple[str, ...] = ()
+    # Phase 4: an ORDER number is being read when Sneha or the caller says one of these -
+    # then 8 digits = the whole number, so stop waiting for more (turn_end.py).
+    order_words: tuple[str, ...] = ()
+    # Phase 4: said (from cached audio) while a tool runs, so the caller doesn't sit in
+    # silence during the second LLM round. lookup = check an order; action = cancel/ticket.
+    filler_lookup: str = ""
+    filler_action: str = ""
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -99,6 +106,9 @@ LANGUAGES: dict[str, LanguageConfig] = {
             "zero", "oh", "one", "two", "three", "four", "five", "six", "seven",
             "eight", "nine", "double", "triple",
         ),
+        order_words=("order",),
+        filler_lookup="One moment, let me check.",
+        filler_action="Okay, one moment.",
     ),
     "hi": LanguageConfig(
         code="hi",
@@ -168,6 +178,9 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
             "saat", "aath", "nau", "double", "triple",
             "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
         ),
+        order_words=("ऑर्डर", "आर्डर", "order"),
+        filler_lookup="एक सेकंड, मैं देख लेती हूँ।",
+        filler_action="ठीक है, बस एक सेकंड।",
     ),
 }
 

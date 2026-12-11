@@ -49,8 +49,17 @@ def save_transcript(context: LLMContext, path: Path) -> None:
     names = {"user": "👤 Caller", "assistant": "🤖 Agent"}
     lines = []
     for msg in context.get_messages():
-        if not isinstance(msg, dict) or msg.get("role") not in names:
-            continue  # skip system prompt / tool messages
+        if not isinstance(msg, dict):
+            continue  # skip provider-specific entries (e.g. Gemini thought signatures)
+        # Phase 4: a tool call is an assistant message with no words - show the call
+        # and its result instead of an empty "🤖 Agent:" line.
+        for call in msg.get("tool_calls") or []:
+            fn = call.get("function", {})
+            lines.append(f"   🔧 {fn.get('name')}({fn.get('arguments', '')})")
+        if msg.get("role") == "tool":
+            lines.append(f"   ↳ {_message_text(msg.get('content', '')).strip()[:200]}")
+        if msg.get("role") not in names or msg.get("tool_calls"):
+            continue  # skip system prompt / tool messages (shown above)
         lines.append(f"{names[msg['role']]}: {_message_text(msg.get('content', '')).strip()}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

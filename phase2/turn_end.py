@@ -12,6 +12,11 @@ Live calls showed it gets two situations wrong, so we add two rules on top:
    caller mentioned one - AND the caller's words so far END in a digit / number
    word, wait PATIENT_WAIT_SECONDS before ending the turn. Speaking again cancels
    the wait, so "14" + "283" arrive together as "14 283".
+   Phase 4 additions (from the 4.3 live call):
+   - COMPLETE: when an order is being talked about and ORDER_NUMBER_DIGITS (8) digits
+     have been heard, the number is whole - stop waiting (it cost ~2.5 s per lookup).
+   - UNPROMPTED: a caller reading 2+ digits without being asked ("Double seven, 31,
+     05, 84") is reading a number too - before, every pause ended the turn (5 turns).
 
 2. 🐇 QUICK END - short, finished answers.
        You: "Shashank."  /  "Okay. Thank you."  /  "Bye."
@@ -37,6 +42,8 @@ from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from interruptions import _words
 
 PATIENT_WAIT = float(os.getenv("PATIENT_WAIT_SECONDS", "2.5"))   # 🐢 after the last digit
+ORDER_NUMBER_DIGITS = int(os.getenv("ORDER_NUMBER_DIGITS", "8"))  # a whole order number
+UNPROMPTED_MIN_DIGITS = 2      # digits that show the caller is reading a number unasked
 QUICK_END = float(os.getenv("QUICK_END_SECONDS", "0.6"))         # 🐇 after "Shashank."
 SENTENCE_END = (".", "?", "!", "।")
 
@@ -70,12 +77,60 @@ def ends_with_number(text: str, number_words: tuple[str, ...]) -> bool:
     return last.isdigit() or last in number_words   # isdigit() also accepts Devanagari ०-९
 
 
+# How many digits a spoken word stands for: "95" -> 2, "seven" -> 1, "double seven" -> 2,
+# "forty one" -> 2, "eleven" -> 2. Deepgram usually writes digits, but not always.
+_UNIT_WORDS = frozenset(
+    "zero oh one two three four five six seven eight nine "
+    "शून्य ज़ीरो जीरो एक दो तीन चार पाँच पांच छह छः सात आठ नौ "
+    "ek do teen char chaar paanch panch chhe saat aath nau".split())
+_TEEN_WORDS = frozenset("ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+                        "eighteen nineteen".split())
+_TENS_WORDS = frozenset("twenty thirty forty fifty sixty seventy eighty ninety".split())
+_REPEAT_WORDS = {"double": 2, "triple": 3, "डबल": 2, "ट्रिपल": 3}
+
+
+def count_digits(text: str) -> int:
+    """'Four 1 2 8. 3. Zero. 95.' -> 8.  'Double seven, 31' -> 4.  'forty one' -> 2."""
+    count, repeat, after_tens = 0, 1, False
+    for token in _words(text):
+        for word in token.split("-"):                 # "twenty-eight", "41-28"
+            if not word:
+                continue
+            if word.isdigit():                        # also Devanagari ०-९
+                count += len(word) + (repeat - 1 if len(word) == 1 else 0)
+            elif word in _REPEAT_WORDS:
+                repeat = _REPEAT_WORDS[word]
+                continue
+            elif word in _UNIT_WORDS:
+                if not after_tens:                    # "forty ONE": already counted
+                    count += repeat
+            elif word in _TEEN_WORDS or word in _TENS_WORDS:
+                count += 2
+            repeat = 1
+            after_tens = word in _TENS_WORDS
+    return count
+
+
+def number_complete(agent_said: str, caller_said: str, order_words: tuple[str, ...],
+                    digits: int = ORDER_NUMBER_DIGITS) -> bool:
+    """An ORDER number is being read (Sneha asked for it, or the caller said "order")
+    and all of its digits are in -> nothing more is coming."""
+    if not order_words or digits <= 0:
+        return False
+    talking_orders = mentions(agent_said, order_words) or mentions(caller_said, order_words)
+    return talking_orders and count_digits(caller_said) >= digits
+
+
 def wants_patience(agent_said: str, caller_said: str,
-                   request_words: tuple[str, ...], number_words: tuple[str, ...]) -> bool:
+                   request_words: tuple[str, ...], number_words: tuple[str, ...],
+                   order_words: tuple[str, ...] = ()) -> bool:
     """🐢 Rule 1: is the caller in the middle of reading out a number?"""
     if not ends_with_number(caller_said, number_words):
         return False
-    return mentions(agent_said, request_words) or mentions(caller_said, request_words)
+    if number_complete(agent_said, caller_said, order_words):
+        return False                                   # all 8 digits are in
+    return (mentions(agent_said, request_words) or mentions(caller_said, request_words)
+            or count_digits(caller_said) >= UNPROMPTED_MIN_DIGITS)
 
 
 def sounds_finished(caller_said: str) -> bool:
@@ -96,23 +151,28 @@ class TurnEndStrategy(TurnAnalyzerUserTurnStopStrategy):
     """
 
     def __init__(self, context: LLMContext, request_words: tuple[str, ...],
-                 number_words: tuple[str, ...], patient_secs: float = PATIENT_WAIT,
-                 quick_secs: float = QUICK_END, **kwargs):
+                 number_words: tuple[str, ...], order_words: tuple[str, ...] = (),
+                 patient_secs: float = PATIENT_WAIT, quick_secs: float = QUICK_END, **kwargs):
         kwargs.setdefault("turn_analyzer", LocalSmartTurnAnalyzerV3())
         super().__init__(**kwargs)
         self._context = context
         self._request_words = tuple(w.lower() for w in request_words)
         self._number_words = tuple(w.lower() for w in number_words)
+        self._order_words = tuple(w.lower() for w in order_words)
         self._patient_secs = patient_secs
         self._quick_secs = quick_secs
         self._heard = ""                        # everything the caller said this turn
         self._timer: asyncio.Task | None = None
         self._timer_kind = ""                   # "patient" or "quick"
+        self._timer_kwargs: dict = {}
 
     def _patient(self) -> bool:
         return self._patient_secs > 0 and wants_patience(
             last_agent_words(self._context), self._heard,
-            self._request_words, self._number_words)
+            self._request_words, self._number_words, self._order_words)
+
+    def _number_done(self) -> bool:
+        return number_complete(last_agent_words(self._context), self._heard, self._order_words)
 
     def _quick(self) -> bool:
         # Only when smart-turn said INCOMPLETE - if it said COMPLETE we reply at once anyway.
@@ -158,7 +218,15 @@ class TurnEndStrategy(TurnAnalyzerUserTurnStopStrategy):
     # --- the timer -------------------------------------------------------------------
 
     async def _apply_rules(self):
-        if self._patient():
+        if self._timer_kind == "patient" and self._timer is not None and self._number_done():
+            # 4.3 live call #2: at the pause Deepgram had only sent "773105"; "84" came
+            # 0.2 s later, while we were already waiting -> the wait ran its full 2.5 s.
+            print(f"🔢  all {ORDER_NUMBER_DIGITS} digits heard (\"{self._heard}\") - "
+                  f"not waiting any longer", flush=True)
+            kwargs = self._timer_kwargs
+            await self._cancel_timer()
+            await super().report_user_turn_stopped(**kwargs)
+        elif self._patient():
             await self._start_timer("patient")
         elif self._quick():
             await self._start_timer("quick")
@@ -173,6 +241,7 @@ class TurnEndStrategy(TurnAnalyzerUserTurnStopStrategy):
             print(f"🐢  number? waiting {secs:.1f}s in case you continue "
                   f"(heard \"{self._heard}\")", flush=True)
         self._timer_kind = kind
+        self._timer_kwargs = kwargs
         self._timer = self.task_manager.create_task(
             self._wait_then_end(secs, kwargs), f"{self}::{kind}_wait")
 

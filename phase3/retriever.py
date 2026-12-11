@@ -99,6 +99,8 @@ class KnowledgeRetriever(FrameProcessor):
         self._verbose = verbose
         self._kb_task: asyncio.Task | None = None
         self.last_hits: list[Hit] = []          # this turn's sections (next turn reuses the best)
+        self.last_knowledge = ""                # this turn's [STORE INFO] text - Phase 4 reuses
+                                                # it when Gemini runs again after a tool call
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -137,5 +139,6 @@ class KnowledgeRetriever(FrameProcessor):
             print(f"📚  {len(hits)} sections in {ms:.0f} ms: "
                   f"{' | '.join(h.heading for h in hits)}", flush=True)
         knowledge = format_knowledge(self._business_name, hits)
+        self.last_knowledge = knowledge
         return LLMContextFrame(context=with_knowledge(frame.context, knowledge),
                                speculation=frame.speculation)

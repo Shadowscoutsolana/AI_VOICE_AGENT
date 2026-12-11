@@ -31,6 +31,7 @@ import time
 from typing import AsyncIterator
 
 from loguru import logger
+from pipecat.adapters.llm.services.gemini_adapter import GeminiLLMAdapter
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.google.llm import GoogleLLMService
 
@@ -39,7 +40,28 @@ HEDGE_AFTER = tuple(float(x) for x in os.getenv("LLM_HEDGE_AFTER_SECONDS", "1.5,
 GIVE_UP_SECS = 20.0
 
 
+class ToolResultWithoutIdAdapter(GeminiLLMAdapter):
+    """Phase 4 fix: send tool RESULTS to Gemini without the call id.
+
+    Pipecat copies the function call's id onto the function response. With that id,
+    Gemini 3.5 flash-lite's answer after a tool call often starts with leaked internal
+    text that would be SPOKEN: "_thought", "_roto_thought", "id:call_xSSc...",
+    "_at_once_with_proper_spacing...". Measured on the SAME captured request
+    (2026-12-11): with the id 5/8 and 2/8 clean; without it 5/5 clean, and 8/8 clean
+    through our own text loop (phase4/tool_chat.py), which never sent it (13/13).
+    The id on the CALL itself stays - Gemini's thought signature belongs to it.
+    """
+
+    def _from_standard_message(self, message, *, params):
+        result = super()._from_standard_message(message, params=params)
+        for part in (result.content.parts or []) if result.content else []:
+            if part.function_response is not None:
+                part.function_response.id = None
+        return result
+
+
 class HedgedGoogleLLMService(GoogleLLMService):
+    adapter_class = ToolResultWithoutIdAdapter      # Phase 4: see the class above
     def __init__(self, *args, hedge_after: tuple[float, ...] = HEDGE_AFTER,
                  give_up_secs: float = GIVE_UP_SECS, **kwargs):
         super().__init__(*args, **kwargs)
