@@ -25,6 +25,7 @@ she will "interrupt herself"):
 """
 
 import argparse
+from dataclasses import dataclass
 import asyncio
 import os
 import sys
@@ -48,6 +49,7 @@ from tool_pipeline import (  # noqa: E402
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
 from call_ender import CallEnder  # noqa: E402
 from name_guard import NameGuard  # noqa: E402
+from quick_stt import QuickStartDeepgramSTTService  # noqa: E402
 from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
 from hedged_llm import HedgedGoogleLLMService  # noqa: E402
 from interruptions import WordsInterruptStrategy  # noqa: E402
@@ -78,12 +80,28 @@ from pipecat.transports.local.audio import (  # noqa: E402
 load_dotenv()
 
 
-def build_pipeline(
-    language: str, audio_in: FrameProcessor, audio_out: FrameProcessor, record: bool = True,
+def build_pipeline(language: str, audio_in: FrameProcessor, audio_out: FrameProcessor,
+                   **options) -> Pipeline:
+    """The whole call: audio in -> the agent -> audio out. options: see build_agent."""
+    agent = build_agent(language, **options)
+    return Pipeline([audio_in, *agent.before_audio_out, audio_out, *agent.after_audio_out])
+
+
+@dataclass
+class Agent:
+    """Everything of a call EXCEPT the two audio ends, in pipeline order. Phase 5: the
+    phone server builds this BEFORE a call arrives (it takes ~1 s), then plugs in the
+    browser's or phone line's input/output."""
+    before_audio_out: list
+    after_audio_out: list
+
+
+def build_agent(
+    language: str, record: bool = True,
     meter: CreditMeter | None = None, greeting: str | None = None, silence: bool = True,
     business: Business | None = None, knowledge: bool = True,
     orders: OrderStore | None = None, knowledge_base: KnowledgeBase | None = None,
-) -> Pipeline:
+) -> Agent:
     """
     The agent's processors, with the audio input/output PLUGGED IN from outside:
     the real mic/speaker, a test's fake mic, or (Phase 5) a phone line - same agent.
@@ -105,7 +123,8 @@ def build_pipeline(
     meter = meter or CreditMeter()
 
     # 📝 Streaming STT: audio goes up a WebSocket continuously while you talk.
-    stt = DeepgramSTTService(
+    # Phase 5: it connects in the background, so the greeting doesn't wait (quick_stt.py)
+    stt = QuickStartDeepgramSTTService(
         api_key=os.environ["DEEPGRAM_API_KEY"],
         settings=DeepgramSTTSettings(
             model=os.getenv("STT_MODEL", "nova-3"),
@@ -203,8 +222,8 @@ def build_pipeline(
     # caller's audio (flowing down from the mic) and the agent's (played audio).
     recorder = [create_recorder(context)] if record else []
 
-    return Pipeline([
-        audio_in,                # 🎤
+    return Agent(before_audio_out=[
+        # 🎤 audio_in goes here
         stt,                     # 📝
         aggregators.user(),      # 👂 + context
         *retriever,              # 📚 look up the store's documents (Phase 3)
@@ -212,7 +231,8 @@ def build_pipeline(
         *tool_round,             # 🔧 STORE INFO again for the round after a tool call
         CallEnder(context, lang.closing_phrases),  # 📴 hang up after the goodbye
         tts,                     # 🔊
-        audio_out,               # 🔈
+        # 🔈 audio_out goes here
+    ], after_audio_out=[
         *recorder,               # 💾 call_<time>.wav (L = caller, R = agent) + .txt
         aggregators.assistant(), # 📝 what the agent actually said -> context
     ])

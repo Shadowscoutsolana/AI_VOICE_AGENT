@@ -21,5 +21,8 @@ pronunciations:
   hi:
     clothing: क्लोथिंग    # picked by ear 2026-12-11
 
-# Later phases add more sections here: tools (Phase 4), phone numbers (Phase 5),
-# handoff rules (Phase 6).
+# Phase 5: the phone numbers (Exotel ExoPhones) callers dial to reach Saffron Lane.
+# Empty = reachable only as DEFAULT_BUSINESS. Filled in at step 5.2.
+phone_numbers: []
+
+# Later phases add more sections here: handoff rules (Phase 6).

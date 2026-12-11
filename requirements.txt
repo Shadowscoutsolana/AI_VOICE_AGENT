@@ -18,3 +18,8 @@ pipecat-ai[deepgram,cartesia,google,silero,local]==1.18.0
 PyYAML==6.0.4          # reads each business's profile.yaml
 fastembed==0.9.1       # runs the multilingual-e5-large embedding model locally (onnxruntime, no PyTorch)
 chromadb==1.5.9        # vector database: stores the embedded documents, one collection per business
+
+# --- Phone calls (Phase 5) ---
+fastapi==0.167.0         # web server: the call page, browser calls (WebRTC), call audio WebSockets
+uvicorn==0.56.0          # runs the FastAPI app
+aiortc==1.17.2           # WebRTC in Python: browser calls (phase5/web/call.html) - free, no phone network

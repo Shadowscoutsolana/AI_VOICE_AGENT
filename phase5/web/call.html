@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<!--
+  call.html - Phase 5.2: call the AI support agent from a browser (WebRTC).
+  No framework, no build step. What happens when you press Call:
+    1. getUserMedia: the browser asks for the microphone (with echo cancellation, so
+       speakers work - no headphones needed).
+    2. RTCPeerConnection: we describe what we can send/receive (the "offer"), wait until
+       the browser has found its network addresses (ICE), and POST it to /api/offer.
+    3. The server (aiortc + Pipecat) answers; audio flows both ways, encrypted.
+    4. Sneha's voice arrives as a remote audio track -> the <audio> element plays it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Voice Support Agent - demo</title>
+<style>
+  :root { --ink:#1d2433; --muted:#6b7385; --line:#e4e7ee; --brand:#c2410c; --ok:#15803d; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink);
+         background:#f6f7fb; min-height:100vh; display:flex; align-items:center; justify-content:center; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:32px; width:min(420px,92vw);
+          box-shadow:0 10px 30px rgba(20,30,60,.06); text-align:center; }
+  .avatar { width:84px; height:84px; border-radius:50%; margin:0 auto 14px; display:flex; align-items:center;
+            justify-content:center; font-size:34px; font-weight:700; color:#fff; background:var(--brand);
+            transition: box-shadow .1s; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 22px; }
+  label { display:block; text-align:left; font-size:13px; color:var(--muted); margin:0 0 6px; }
+  select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:15px;
+           margin-bottom:18px; background:#fff; }
+  button { width:100%; padding:14px; border:0; border-radius:999px; font-size:16px; font-weight:600;
+           cursor:pointer; color:#fff; background:var(--ok); }
+  button.hang { background:var(--bad); }
+  button:disabled { opacity:.6; cursor:default; }
+  .status { margin-top:16px; font-size:14px; color:var(--muted); min-height:20px; }
+  .timer { font-variant-numeric: tabular-nums; font-size:28px; font-weight:600; margin:6px 0 0; min-height:34px; }
+  .note { margin-top:22px; font-size:12px; color:var(--muted); line-height:1.5; }
+  .try { text-align:left; background:#fafbfd; border:1px solid var(--line); border-radius:10px; padding:10px 14px;
+         font-size:13px; color:var(--muted); margin-top:18px; }
+  .try b { color:var(--ink); }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="avatar" id="avatar">S</div>
+  <h1 id="title">Customer support</h1>
+  <p class="sub" id="subtitle">AI voice agent demo</p>
+
+  <label for="language">Language</label>
+  <select id="language"></select>
+
+  <button id="call" disabled>Loading…</button>
+  <div class="timer" id="timer"></div>
+  <div class="status" id="status"></div>
+
+  <div class="try">
+    Try: say your name, then <b>"Where is my order 41283095?"</b>, <b>"Cancel order 52710468"</b>,
+    or <b>"My lamp from order 77310584 arrived broken."</b>
+  </div>
+  <p class="note">Your voice goes to speech-to-text, an LLM and text-to-speech services to answer you.
+    Calls are recorded on the demo server for quality review. The store and its orders are invented.</p>
+</div>
+
+<audio id="remote" autoplay></audio>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const key = new URLSearchParams(location.search).get("key") || "";
+let pc = null, mic = null, business = null, clock = null, meter = null;
+
+function status(text, color) { $("status").textContent = text; $("status").style.color = color || ""; }
+
+async function loadConfig() {
+  const cfg = await (await fetch("/config")).json();
+  business = cfg.businesses[0];
+  $("title").textContent = `${business.name} - customer support`;
+  $("subtitle").textContent = `Talk to ${business.agent}, an AI voice agent`;
+  $("avatar").textContent = business.agent[0];
+  for (const l of business.languages) $("language").add(new Option(l.name, l.code));
+  if (cfg.key_required && !key) { status("This demo link is missing its access key.", "var(--bad)"); return; }
+  idle();
+}
+
+function idle() {
+  $("call").textContent = "Call"; $("call").className = ""; $("call").disabled = false;
+  $("language").disabled = false;
+}
+
+// Mic level -> glow around the avatar, so you can see the mic works
+function showMicLevel(stream) {
+  const ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
+  an.fftSize = 512; src.connect(an);
+  const data = new Uint8Array(an.fftSize);
+  meter = setInterval(() => {
+    an.getByteTimeDomainData(data);
+    let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+    $("avatar").style.boxShadow = `0 0 0 ${Math.min(14, peak / 3)}px rgba(194,65,12,.25)`;
+  }, 60);
+  return ctx;
+}
+
+async function waitForIce(pc) {                // send ONE complete offer (no trickle ICE)
+  if (pc.iceGatheringState === "complete") return;
+  await new Promise((resolve) => {
+    const done = () => { if (pc.iceGatheringState === "complete") resolve(); };
+    pc.addEventListener("icegatheringstatechange", done);
+    setTimeout(resolve, 2500);                 // enough candidates by then
+  });
+}
+
+async function call() {
+  $("call").disabled = true; $("language").disabled = true;
+  status("Asking for the microphone…");
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    status("Microphone blocked - allow it in the browser and try again.", "var(--bad)"); idle(); return;
+  }
+  const audioCtx = showMicLevel(mic);
+  status("Connecting…");
+  pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  pc.addTransceiver(mic.getAudioTracks()[0], { direction: "sendrecv" });   // 1st: audio (required order)
+  pc.addTransceiver("video", { direction: "sendrecv" });                  // 2nd: unused video slot
+  pc.ontrack = (e) => { if (e.track.kind === "audio") $("remote").srcObject = new MediaStream([e.track]); };
+  pc.onconnectionstatechange = () => {
+    const s = pc && pc.connectionState;
+    if (s === "connected") {
+      status(`Connected - ${business.agent} is speaking`, "var(--ok)");
+      const t0 = Date.now();
+      clock = setInterval(() => {
+        const sec = Math.floor((Date.now() - t0) / 1000);
+        $("timer").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+      }, 500);
+    } else if (s === "failed") {
+      hangUp("Couldn't connect (network blocked WebRTC). Try another network or browser.", "var(--bad)");
+    } else if (s === "disconnected" || s === "closed") {
+      hangUp("Call ended.");
+    }
+  };
+  $("call").textContent = "Hang up"; $("call").className = "hang"; $("call").disabled = false;
+
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitForIce(pc);
+    const res = await fetch("/api/offer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type,
+                             request_data: { business: business.id, language: $("language").value, key } }) });
+    const answer = await res.json();
+    if (!res.ok) throw new Error(answer.error || `server said ${res.status}`);
+    await pc.setRemoteDescription(answer);
+  } catch (e) {
+    hangUp(e.message, "var(--bad)");
+  }
+  pc && (pc._audioCtx = audioCtx);
+}
+
+function hangUp(message, color) {
+  if (pc) { if (pc._audioCtx) pc._audioCtx.close(); pc.close(); pc = null; }
+  if (mic) { mic.getTracks().forEach((t) => t.stop()); mic = null; }
+  clearInterval(clock); clearInterval(meter);
+  $("avatar").style.boxShadow = "";
+  status(message || "Call ended.", color);
+  idle();
+}
+
+$("call").onclick = () => (pc ? hangUp("You hung up.") : call());
+loadConfig().catch((e) => status(`Server not reachable: ${e.message}`, "var(--bad)"));
+</script>
+</body>
+</html>

@@ -41,6 +41,9 @@ class Business:
     # ({"en": {"clothing": "klohthing"}, "hi": {...}}) - the Hindi voice reads Latin
     # spellings differently. Only the AUDIO changes (phase2/voice.py). Optional.
     pronunciations: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Phase 5: the phone numbers callers dial to reach THIS business (E.164, "+14155550123").
+    # The phone server picks the business by the dialled number. Optional.
+    phone_numbers: tuple[str, ...] = ()
 
     def pronunciations_for(self, language: str) -> dict[str, str]:
         return dict(self.pronunciations.get(language, {}))
@@ -64,6 +67,15 @@ def _read_pronunciations(raw, langs: tuple[str, ...], profile: Path) -> dict[str
     if unknown:
         raise BusinessError(f"{profile}: pronunciations for {unknown}, which aren't in languages")
     return {str(c): {str(k): str(v) for k, v in m.items()} for c, m in raw.items()}
+
+
+def _read_phone_numbers(raw, profile: Path) -> tuple[str, ...]:
+    """profile.yaml:  phone_numbers: ["+14155550123"]  - E.164: +, country code, number."""
+    numbers = tuple("".join(str(n).split()) for n in (raw or []))
+    bad = [n for n in numbers if not (n.startswith("+") and n[1:].isdigit() and 8 <= len(n) <= 16)]
+    if bad:
+        raise BusinessError(f"{profile}: phone_numbers must look like +14155550123, not {bad}")
+    return numbers
 
 
 def available_businesses() -> list[str]:
@@ -104,6 +116,7 @@ def load_business(business_id: str | None = None) -> Business:
         languages=langs,
         folder=folder,
         pronunciations=_read_pronunciations(data.get("pronunciations"), langs, profile),
+        phone_numbers=_read_phone_numbers(data.get("phone_numbers"), profile),
     )
     if not business.knowledge_files():
         raise BusinessError(f"{business.knowledge_dir} has no .md or .txt documents")

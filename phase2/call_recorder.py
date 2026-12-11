@@ -60,7 +60,8 @@ def save_transcript(context: LLMContext, path: Path) -> None:
             lines.append(f"   ↳ {_message_text(msg.get('content', '')).strip()[:200]}")
         if msg.get("role") not in names or msg.get("tool_calls"):
             continue  # skip system prompt / tool messages (shown above)
-        lines.append(f"{names[msg['role']]}: {_message_text(msg.get('content', '')).strip()}")
+        text = _message_text(msg.get('content', '')).replace("[END_CALL]", "").strip()  # never spoken
+        lines.append(f"{names[msg['role']]}: {text}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

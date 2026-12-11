@@ -26,3 +26,6 @@ index/
 
 # Per-business order databases (Phase 4) - rebuilt by phase4/seed_orders.py, changed by calls
 businesses/*/data/
+
+# Phase 5: downloaded tools (cloudflared tunnel)
+tools/
