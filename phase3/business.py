@@ -37,9 +37,13 @@ class Business:
     agent_name: str           # "Sneha"
     languages: tuple[str, ...]
     folder: Path
-    # Words the voice says badly -> how to write them so it says them well.
-    # Only the AUDIO changes (phase2/voice.py fix_pronunciation). Optional.
-    pronunciations: dict[str, str] = field(default_factory=dict)
+    # Words the voice says badly -> how to write them so it says them well, PER LANGUAGE
+    # ({"en": {"clothing": "klohthing"}, "hi": {...}}) - the Hindi voice reads Latin
+    # spellings differently. Only the AUDIO changes (phase2/voice.py). Optional.
+    pronunciations: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def pronunciations_for(self, language: str) -> dict[str, str]:
+        return dict(self.pronunciations.get(language, {}))
 
     @property
     def knowledge_dir(self) -> Path:
@@ -47,6 +51,19 @@ class Business:
 
     def knowledge_files(self) -> list[Path]:
         return sorted(self.knowledge_dir.glob("*.md")) + sorted(self.knowledge_dir.glob("*.txt"))
+
+
+def _read_pronunciations(raw, langs: tuple[str, ...], profile: Path) -> dict[str, dict[str, str]]:
+    """profile.yaml:  pronunciations: {en: {clothing: klohthing}, hi: {clothing: ...}}"""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(v, dict) for v in raw.values()):
+        raise BusinessError(f"{profile}: pronunciations must be per language, "
+                            f"e.g.  en: {{clothing: klohthing}}")
+    unknown = [c for c in raw if c not in langs]
+    if unknown:
+        raise BusinessError(f"{profile}: pronunciations for {unknown}, which aren't in languages")
+    return {str(c): {str(k): str(v) for k, v in m.items()} for c, m in raw.items()}
 
 
 def available_businesses() -> list[str]:
@@ -86,7 +103,7 @@ def load_business(business_id: str | None = None) -> Business:
         agent_name=str(data["agent_name"]).strip(),
         languages=langs,
         folder=folder,
-        pronunciations={str(k): str(v) for k, v in (data.get("pronunciations") or {}).items()},
+        pronunciations=_read_pronunciations(data.get("pronunciations"), langs, profile),
     )
     if not business.knowledge_files():
         raise BusinessError(f"{business.knowledge_dir} has no .md or .txt documents")

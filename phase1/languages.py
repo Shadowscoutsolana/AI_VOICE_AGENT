@@ -103,7 +103,10 @@ LANGUAGES: dict[str, LanguageConfig] = {
     "hi": LanguageConfig(
         code="hi",
         name="Hindi (Hinglish)",
-        stt_language="multi",
+        # "hi", not "multi": measured on a live call (2026-12-11) - "multi" wrote the
+        # caller's name in Urdu/Turkish letters ("ششانک", "Şaşank") and once lost a whole
+        # question; "hi" gave "शशांक" and still keeps English words like "laptop".
+        stt_language="hi",
         tts_language="hi",
         sarvam_language="hi-IN",
         greeting="नमस्ते! {business_name} में कॉल करने के लिए धन्यवाद। मैं {agent_name} हूँ। "
@@ -114,14 +117,18 @@ LANGUAGES: dict[str, LanguageConfig] = {
         verification_question="Verification के लिए, क्या मैं आपका नाम जान सकती हूँ?",
         prompt_rules="""\
 Language: reply in natural Hinglish, the way people in India really talk on a support call.
-- Write Hindi words in Devanagari script.
+- Write Hindi words in Devanagari script - always, even though the STORE INFO is in
+  English. Never write Hindi words in English letters (not "paise wapas aa jayenge").
 - Keep common English words in English letters, exactly as Indians say them:
   order, delivery, refund, replace, product, number, problem, verification, account, payment.
 - Use simple everyday Hindi, not formal or bookish Hindi (say "order", not "आदेश").
 - Always address the caller respectfully with "आप".
 - You are a woman: always use feminine verb forms for yourself
   (सकती हूँ, रही हूँ, करूँगी, समझ गई), never masculine forms (सकता, रहा, करूँगा).
-- If the caller speaks pure English, you may reply in simple English.""",
+- If the caller speaks pure English, you may reply in simple English.
+- Your goodbye at the end of the call: thank the caller and end with exactly
+  "आपका दिन शुभ रहे, धन्यवाद!" (then [END_CALL]). Never say "अलविदा" - it sounds
+  like a farewell forever, not a friendly call ending.""",
         # Deepgram "multi" may write Hindi in Devanagari OR Latin letters - list both.
         closing_phrases=("धन्यवाद", "शुक्रिया", "बाय", "कॉल काट", "फोन रख", "फ़ोन रख",
                          "call cut", "call kaat", "phone rakh", "बस इतना ही", "और कुछ नहीं",

@@ -20,12 +20,14 @@ Why a copy? The real conversation memory stays clean - only what was actually SA
 is kept. Old store info isn't piled up turn after turn; each turn gets fresh info.
 Gemini's answer is still saved to the real memory (by the assistant aggregator).
 
-Which sections? Two searches, merged (find_sections):
+Which sections? ONE search per turn (find_sections):
   - the caller's LATEST message alone -> its 3 best sections. Needed for topic switches:
     in a live call "Do you sell laptops?" searched together with the previous "Can I
     return earrings?" found only return policies.
-  - the last TWO messages together -> 1 more section. Needed for follow-ups like
-    "And to Guwahati?", which mean little on their own.
+  - + the best section from the PREVIOUS turn. Needed for follow-ups like "And to
+    Guwahati?", which mean little on their own - the previous turn's "Delivery times"
+    is exactly what they need. (A second search would do the same but costs another
+    100-300 ms of CPU per turn - measured.)
 
 Loading the knowledge base takes ~6 s (e5 model 4.5 s + Chroma). It starts in the
 background when the call starts, while Sneha says the greeting (~5 s); the first
@@ -59,16 +61,15 @@ def search_query(messages: list[dict], n: int = 2) -> str:
     return " ".join(s for s in said[-n:] if s.strip())
 
 
-def find_sections(kb: KnowledgeBase, messages: list[dict], k: int = TOP_K) -> list[Hit]:
-    """k sections: the best ones for the latest message, topped up from the last two."""
-    latest, both = search_query(messages, 1), search_query(messages, 2)
+def find_sections(kb: KnowledgeBase, messages: list[dict], k: int = TOP_K,
+                  previous: list[Hit] | None = None) -> list[Hit]:
+    """k sections: the best k-1 for the latest message + the previous turn's best one."""
+    latest = search_query(messages, 1)
     if not latest:
         return []
-    hits = kb.search(latest, max(k - 1, 1))
-    if both != latest:
-        seen = {h.id for h in hits}
-        hits += [h for h in kb.search(both, k) if h.id not in seen]
-    return hits[:k]
+    hits = kb.search(latest, k)
+    carried = [h for h in (previous or [])[:1] if h.id not in {x.id for x in hits[:k - 1]}]
+    return (hits[:k - 1] + carried + hits[k - 1:])[:k]
 
 
 def format_knowledge(business_name: str, hits: list[Hit]) -> str:
@@ -97,7 +98,7 @@ class KnowledgeRetriever(FrameProcessor):
         self._k = k
         self._verbose = verbose
         self._kb_task: asyncio.Task | None = None
-        self.last_hits: list[Hit] = []          # for tests / the monitor
+        self.last_hits: list[Hit] = []          # this turn's sections (next turn reuses the best)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -125,7 +126,8 @@ class KnowledgeRetriever(FrameProcessor):
             kb = await self._kb()
             t = time.perf_counter()
             # The search is CPU work (~80 ms): run it in a thread so audio keeps flowing.
-            hits = await asyncio.to_thread(find_sections, kb, frame.context.messages, self._k)
+            hits = await asyncio.to_thread(
+                find_sections, kb, frame.context.messages, self._k, self.last_hits)
             ms = (time.perf_counter() - t) * 1000
         except Exception as e:                   # never let a search problem kill the call
             logger.error(f"knowledge search failed: {e}")

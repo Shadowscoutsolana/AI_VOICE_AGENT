@@ -115,4 +115,7 @@ class Embedder:
 
     def embed_query(self, text: str) -> np.ndarray:
         """The caller's question - done on every turn, so it must be fast."""
-        return self._embed([f"query: {text}" if self._e5 else text])[0]
+        return self.embed_queries([text])[0]
+
+    def embed_queries(self, texts: list[str]) -> np.ndarray:
+        return self._embed([f"query: {t}" for t in texts] if self._e5 else texts)

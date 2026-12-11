@@ -123,7 +123,7 @@ def build_pipeline(
     # 🔊 Streaming TTS: speaks as soon as a sentence is complete. Which company's
     # voice (Sarvam / Cartesia) is TTS_PROVIDER in .env - see voice.py. It also
     # strips [END_CALL] and counts the characters we're billed for.
-    tts = create_tts(lang, meter, business.pronunciations)
+    tts = create_tts(lang, meter, business.pronunciations_for(lang.code))
 
     # 👂 The conversation memory + turn detection, in two layers:
     #   1. Silero VAD (ML): "is this human speech?" - notices a short pause (stop_secs).

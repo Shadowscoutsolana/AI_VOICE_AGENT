@@ -13,8 +13,13 @@ languages: [en, hi]                 # languages this business answers calls in
 # Words the voice mispronounces -> how to write them so it says them right.
 # Only the audio changes; transcripts and the LLM keep the real word.
 # Pick a spelling by ear:  python phase2/pronounce_samples.py "clothing" "clothes" ...
+#   (Hindi: add --language hi)
+# Per language: the Hindi voice reads Latin spellings differently ("klohthing" -> "klathing").
 pronunciations:
-  clothing: klohthing     # picked by ear 2026-12-10 ("clothes" also fine, but breaks "clothing size")
+  en:
+    clothing: klohthing   # picked by ear 2026-12-10 ("clothes" also fine, but breaks "clothing size")
+  hi:
+    clothing: क्लोथिंग    # picked by ear 2026-12-11
 
 # Later phases add more sections here: tools (Phase 4), phone numbers (Phase 5),
 # handoff rules (Phase 6).

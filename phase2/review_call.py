@@ -99,7 +99,7 @@ def main() -> None:
     args = p.parse_args()
 
     path = Path(args.file) if args.file else newest_call()
-    language = "multi" if args.language == "hi" else args.language
+    language = args.language   # "hi" for Hindi calls (see phase1/languages.py)
     print(f"📼 {path.name}\n")
     print_timeline(transcribe_both_sides(path, language))
 

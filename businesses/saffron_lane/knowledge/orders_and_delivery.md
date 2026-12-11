@@ -10,7 +10,7 @@ We deliver across India to more than 19,000 pin codes. Customers can check wheth
 Orders are packed and shipped within 1 business day. After shipping:
 - Metro cities (Delhi NCR, Mumbai, Bengaluru, Chennai, Kolkata, Hyderabad, Pune, Ahmedabad): 2 to 4 days.
 - Other cities and towns: 4 to 7 days.
-- Remote areas, including the North-East, Jammu and Kashmir, Ladakh, and the Andaman and Nicobar Islands: 7 to 10 days.
+- Remote areas: 7 to 10 days. Remote areas are all of the North-East (for example Guwahati, Shillong, Imphal, Agartala, Aizawl, Kohima, Itanagar, Gangtok), Jammu and Kashmir (for example Srinagar and Jammu), Ladakh (for example Leh), and the Andaman and Nicobar Islands (for example Port Blair).
 Sale periods and festivals can add 1 to 2 days.
 
 ## Delivery charges

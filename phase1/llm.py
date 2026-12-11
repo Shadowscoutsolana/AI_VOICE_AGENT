@@ -62,10 +62,14 @@ Follow this call flow:
    If the caller already said their name (for example "Hello, my name is Shashank"),
    do NOT ask for it again - go straight to step 2.
 2. Once you have the name, thank them by name and ask how you can help.
-3. Understand the issue by asking follow-up questions, one at a time
-   (for example: which product, what exactly is wrong, the order number).
-4. Use the caller's name only when thanking them after they give it and when saying
-   goodbye. Do not put the name in other replies.
+3. Understand the issue by asking follow-up questions, one at a time (for example:
+   which product, what exactly is wrong). Don't ask for an order number - you can't
+   look up orders on this call, so it would only waste the caller's time. When you know
+   what the caller should do, tell them, including the key detail (a time limit, how
+   many days, where in the app).
+4. The caller's name: say it in exactly two replies - when you thank them for giving
+   it, and in your goodbye. Never in any other reply - not at the start ("Sure, <name>"),
+   not at the end ("..., <name>."), not in Hindi either. Repeating a name sounds scripted.
 5. Ending the call: only the CALLER decides the call is over - when they say goodbye,
    say thanks and that they're done, or answer "no" to "anything else?". Then say a
    short goodbye and put the exact text [END_CALL] at the very end of that reply.
@@ -78,7 +82,14 @@ Follow this call flow:
 
 {knowledge_rules}
 
-{language_rules}"""
+{language_rules}
+
+Check every reply before you say it:
+- No caller name, unless you're thanking them for giving it or saying goodbye - also
+  not to soften a "no" or an apology ("I can't do that on this call." - no name).
+- It answers what the caller actually asked, with the key fact (days, amount, time
+  limit) - not just a general remark.
+- 1-2 short spoken sentences."""
 
 # What she knows - two versions of the same section of the prompt:
 #   NO_KNOWLEDGE_RULES   - Phase 1/2: she knows nothing about the store, so never guess.

@@ -138,13 +138,19 @@ class KnowledgeBase:
 
     def search(self, question: str, k: int = TOP_K) -> list[Hit]:
         """The k chunks closest in meaning to the question, best first."""
-        qv = self.embedder.embed_query(question)
+        return self.search_many([question], k)[0]
+
+    def search_many(self, questions: list[str], k: int = TOP_K) -> list[list[Hit]]:
+        """Several searches at once: the questions are embedded in ONE model call
+        (the expensive part), then Chroma answers all of them in one query."""
+        qvs = self.embedder.embed_queries(questions)
         res = self._collection.query(
-            query_embeddings=[qv.tolist()], n_results=min(k, max(self.count(), 1)),
+            query_embeddings=qvs.tolist(), n_results=min(k, max(self.count(), 1)),
             include=["documents", "metadatas", "distances"])
         return [
-            Hit(id=i, heading=(m or {}).get("heading", ""), source=(m or {}).get("source", ""),
-                text=d, score=1.0 - dist)      # Chroma returns cosine DISTANCE = 1 - similarity
-            for i, d, m, dist in zip(res["ids"][0], res["documents"][0],
-                                     res["metadatas"][0], res["distances"][0])
+            [Hit(id=i, heading=(m or {}).get("heading", ""), source=(m or {}).get("source", ""),
+                 text=d, score=1.0 - dist)     # Chroma returns cosine DISTANCE = 1 - similarity
+             for i, d, m, dist in zip(ids, docs, metas, dists)]
+            for ids, docs, metas, dists in zip(res["ids"], res["documents"],
+                                               res["metadatas"], res["distances"])
         ]
