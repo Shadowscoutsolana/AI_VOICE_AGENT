@@ -88,24 +88,24 @@ def main():
 
         print("— cancel_order —")
         check("shipped order can't be cancelled",
-              lambda: store.cancel_order("41283095", "changed my mind"),
+              lambda: store.cancel_order("41283095", "0101", "changed my mind"),
               {"ok": False, "error": "cannot_cancel", "status": "shipped"})
         check("delivered order can't be cancelled",
-              lambda: store.cancel_order("38861520"), {"ok": False, "error": "cannot_cancel"})
+              lambda: store.cancel_order("38861520", "0104"), {"ok": False, "error": "cannot_cancel"})
         check("packed + card -> cancelled, refund to card",
-              lambda: store.cancel_order("63019274", "ordered wrong size"),
+              lambda: store.cancel_order("63019274", "0102", "ordered wrong size"),
               {"ok": True, "status": "cancelled",
                "refund": lambda v: isinstance(v, dict) and v["amount_rupees"] == 2499 and v["to"] == "card"})
         check("placed + COD -> cancelled, no refund needed",
-              lambda: store.cancel_order("52710468", None),
+              lambda: store.cancel_order("52710468", "0101", None),
               {"ok": True, "refund": lambda v: isinstance(v, str) and "cash on delivery" in v})
         check("second cancel -> already_cancelled",
-              lambda: store.cancel_order("52710468"), {"ok": False, "error": "already_cancelled"})
+              lambda: store.cancel_order("52710468", "0101"), {"ok": False, "error": "already_cancelled"})
         check("status now really says cancelled",
               lambda: store.check_order_status("63019274"),
               {"status": "cancelled", "can_cancel": False, "cancelled_on": lambda v: bool(v)})
         check("cancel unknown number -> not_found",
-              lambda: store.cancel_order("99999999"), {"ok": False, "error": "not_found"})
+              lambda: store.cancel_order("99999999", "0101"), {"ok": False, "error": "not_found"})
 
         print("— create_support_ticket —")
         first = check("damaged item -> new 6-digit ticket",

@@ -132,8 +132,12 @@ SCRIPTS = [
                                               "Okay. Can I cancel it?"],
      {"check_order_status"}, None),
     ("cancel after confirming", ["Shashank.", "I want to cancel order 52710468.",
-                                 "Yes, please cancel it."],
+                                 "Yes, please cancel it. The last four digits are 0 1 0 1."],
      {"check_order_status", "cancel_order"}, ("52710468", "cancelled")),
+    # Phase 6: hand-off to a person - saved as a callback request
+    ("callback from a person", ["Shashank.", "I'd like a person from your team to call me.",
+                                "My mobile number is 98765 43210."],
+     {"request_callback"}, None),
 ]
 
 

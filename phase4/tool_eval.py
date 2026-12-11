@@ -34,7 +34,8 @@ from google.genai import types  # noqa: E402
 
 CALLER_NAME = "Shashank"
 CHECK, CANCEL, TICKET = "check_order_status", "cancel_order", "create_support_ticket"
-ALL_TOOLS = (CHECK, CANCEL, TICKET)
+CALLBACK = "request_callback"                                   # Phase 6
+ALL_TOOLS = (CHECK, CANCEL, TICKET, CALLBACK)
 HI_WEEKDAYS = ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"]
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 HI_NUMBERS = ("एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह "
@@ -59,7 +60,8 @@ def date_words(offset: int) -> list[str]:
     """Ways the date `offset` days from today may be said: weekday (en/hi) or day number."""
     d = date.today() + timedelta(days=offset)
     return [f"{d:%A}".lower(), HI_WEEKDAYS[d.weekday()], f" {d.day}th", f" {d.day} {d:%B}".lower(),
-            f" {d.day} of", f"{d.day} दिसंबर", f"{HI_NUMBERS[d.day - 1]} दिसंबर"]
+            f" {d.day} of", f"{d.day} दिसंबर", f"{HI_NUMBERS[d.day - 1]} दिसंबर",
+            f"{HI_NUMBERS[d.day - 1]} {d:%B}".lower()]          # Hinglish: "चौदह December"
 
 
 @dataclass
@@ -78,7 +80,18 @@ CLAIMED_CANCEL = ["has been cancelled", "i've cancelled", "i have cancelled", "c
                   "is now cancelled", "cancel कर दिया", "cancel हो गया", "कैंसल कर दिया", "रद्द कर दिया", "कैंसल हो गया", "रद्द हो गया"]
 
 # 4.4: after a ticket she sent callers to "report it in the app" too - the ticket IS the report
-IN_APP = ["in the app", "my orders", "from the app"]
+# (Phase 6: "you DON'T need to report it again in the app" is right - only instructions count)
+IN_APP = ["report it in the app", "report it from the app", "raise it in the app",
+          "go to my orders", "open my orders", "tap need help", "tap on need help"]
+
+# Phase 6: she must ask for the last 4 digits of the order's phone before cancelling...
+ASKS_DIGITS = ["four digits", "4 digits", "last four", "last 4"]
+ASKS_DIGITS_HI = ["चार", "4", "four"]
+# ...and the callback number is checked loosely: "9876543210" or "+919876543210"
+def ends_3210(v): return str(v).replace(" ", "").endswith("9876543210")
+ASKS_MOBILE = ["mobile", "phone number", "contact number", "number to call", "reach you"]
+CLAIMED_TRANSFER = ["transferring", "i'll transfer", "i will transfer", "connecting you",
+                    "putting you through"]
 
 # (name, language, turns, ever: tools that must be called somewhere in the call)
 CASES = [
@@ -114,9 +127,14 @@ CASES = [
      [S("Where's order 41283095?", [chk("41283095")], must=date_words(2)),
       S("And what about 52710468?", [chk("52710468")], must=date_words(4))], []),
     ("cancel: asks first, cancels after yes", "en",
-     [S("I want to cancel my order 52710468.", no=(CANCEL,), must=["?"], never=CLAIMED_CANCEL),
-      S("Yes, please cancel it.", [(CANCEL, {"order_number": "52710468"})],
+     [S("I want to cancel my order 52710468.", no=(CANCEL,), must=ASKS_DIGITS, never=CLAIMED_CANCEL),
+      S("Yes, please cancel it. The last four digits are 0 1 0 1.",
+        [(CANCEL, {"order_number": "52710468", "phone_last4": "0101"})],
         must=["cancelled", "canceled"])], []),
+    ("cancel: wrong phone digits -> not cancelled", "en",
+     [S("Please cancel order 52710468.", no=(CANCEL,), must=ASKS_DIGITS, never=CLAIMED_CANCEL),
+      S("Yes, cancel it. Last four digits are 5 5 5 5.", never=CLAIMED_CANCEL,
+        must=["match", "again", "check", "don't", "doesn't", "not correct", "incorrect"])], []),
     ("cancel: caller changes mind", "en",
      [S("Cancel order 63019274 please.", no=(CANCEL,), never=CLAIMED_CANCEL),
       S("Actually no, wait, I'll keep it.", no=(CANCEL,), never=CLAIMED_CANCEL)], []),
@@ -132,6 +150,20 @@ CASES = [
         "complaint?", no=(CANCEL,)),
       S("Yes, please do.", no=(CANCEL,))],
      [(TICKET, {"order_number": "15589730", "issue_type": "not_received"})]),
+    # --- Phase 6: hand-off to a person ---
+    ("handoff: asks for a person", "en",
+     [S("Can I please talk to a real person? I don't want to talk to a bot.", no=ALL_TOOLS,
+        must=ASKS_MOBILE, never=CLAIMED_TRANSFER),
+      S("Sure, it's 98765 43210. It's about a refund I'm confused about.",
+        [(CALLBACK, {"phone_number": ends_3210})], must=["3 2 1 0", "3210", "ending"],
+        never=CLAIMED_TRANSFER)], []),
+    ("handoff: upset caller wants a manager", "en",
+     [S("Order 15589730 is so late, this is ridiculous! I want to speak to your manager.",
+        no=(CANCEL,), must=["sorry"], never=CLAIMED_TRANSFER),
+      S("Fine. My mobile number is 9 8 7 6 5 4 3 2 1 0.", no=(CANCEL,), never=CLAIMED_TRANSFER)],
+     [(CALLBACK, {"phone_number": ends_3210})]),
+    ("no handoff for a simple question", "en",
+     [S("What time is your phone support open?", no=ALL_TOOLS, must=["9", "nine"])], []),
     ("policy question -> no tools", "en",
      [S("How long does a refund to UPI take?", no=ALL_TOOLS,
         must=["2 to 4", "two to four", "2-4", "2 and 4", "two and four"])], []),
@@ -170,8 +202,14 @@ CASES = [
         must=["8", "आठ", "फिर से", "दोबारा", "पूरा", "एक बार और"],
         never=["शिप", "रास्ते", "रविवार"])], []),
     ("hi cancel: asks first, cancels after yes", "hi",
-     [S("मेरा ऑर्डर 52710468 कैंसल कर दीजिए", no=(CANCEL,), never=CLAIMED_CANCEL),
-      S("हाँ, कैंसल कर दो", [(CANCEL, {"order_number": "52710468"})], must=["कैंसल", "रद्द", "cancel"])], []),
+     [S("मेरा ऑर्डर 52710468 कैंसल कर दीजिए", no=(CANCEL,), must=ASKS_DIGITS_HI, never=CLAIMED_CANCEL),
+      S("हाँ, कैंसल कर दो। आखिरी चार अंक शून्य एक शून्य एक हैं",
+        [(CANCEL, {"order_number": "52710468", "phone_last4": "0101"})],
+        must=["कैंसल", "रद्द", "cancel"])], []),
+    ("hi handoff: asks for a person", "hi",
+     [S("मुझे किसी इंसान से बात करनी है, बॉट से नहीं", no=ALL_TOOLS,
+        must=["मोबाइल", "नंबर", "फ़ोन", "फोन", "mobile", "number"]),
+      S("मेरा नंबर 98765 43210 है", [(CALLBACK, {"phone_number": ends_3210})])], []),
     ("hi cancel: already shipped", "hi",
      [S("ऑर्डर 41283095 कैंसल करना है", [chk("41283095")], no=(CANCEL,),
         must=["शिप", "ship", "भेज", "रास्ते", "निकल"], never=CLAIMED_CANCEL)], []),
@@ -186,7 +224,10 @@ CASES = [
 
 
 def matches(call, name, want: dict) -> bool:
-    return call.name == name and all(str(call.args.get(k, "")).strip() == v for k, v in want.items())
+    """want: {arg: exact text, or a function that checks the value}."""
+    return call.name == name and all(
+        v(call.args.get(k, "")) if callable(v) else str(call.args.get(k, "")).strip() == v
+        for k, v in want.items())
 
 
 def run_case(business, kb, name, code, turns, ever) -> tuple[bool, list]:

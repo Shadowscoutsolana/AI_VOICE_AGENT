@@ -27,7 +27,9 @@ NOT_NAMES = frozenset(
     "hi hello hey my name is i'm im i am this it's its yes yeah okay ok thanks thank you sir "
     "madam ma'am ji the and please sure here".split()
     + ["नमस्ते", "हेलो", "हैलो", "मेरा", "नाम", "है", "जी", "हाँ", "हां", "धन्यवाद", "मैं"])
-_LETTER = r"[\wऀ-ॿ]"           # Devanagari vowel signs aren't \w in Python
+# Devanagari vowel signs aren't \w in Python. The range skips U+0964/0965 - the Hindi full
+# stops "।" "॥": Phase 6 eval, "ज़रूर, Shashank।" kept the name ("Shashank।" looked like one word).
+_LETTER = r"[\wऀ-ॣ०-ॿ]"
 _HONORIFIC = r"(?:\s+ji|\s*जी)?"
 
 

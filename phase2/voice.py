@@ -126,6 +126,12 @@ _CUED_ID = re.compile(r"\b(number|ticket|नंबर|टिकट)(\D{0,12}?)"
 _LONG_ID = re.compile(r"(?<![₹\d.,])(?<!Rs )(?<!Rs\. )\b\d{5,}\b"
                       r"(?!\s*(?:rupees|rs\b|रुपये|रुपए))", re.IGNORECASE)
 MIN_ID_DIGITS = 5          # shorter numbers are quantities, sizes, days...
+# Phase 6: the end of a phone number - "the number ending 3210", "last four digits 0101"
+# ("अंत में 3210" = "ending 3210" - Phase 6 eval, Hindi hand-off)
+_ENDING_DIGITS = re.compile(r"(ending(?:\s+(?:in|with))?|last\s+(?:four|4)\s+digits?"
+                            r"(?:\s+(?:are|is))?|आख़?िरी\s+(?:चार|4)\s+अंक|अंत\s+में)"
+                            r"(\s*:?\s*)(\d{3,4})\b",
+                            re.IGNORECASE)
 
 
 def _one_by_one(digits: str) -> str:
@@ -157,13 +163,18 @@ def speak_numbers(text: str, language: str = "en") -> str:
 
     def cued_id(m: re.Match) -> str:
         digits = m.group(3)
-        if len(re.findall(r"\d", digits)) < MIN_ID_DIGITS:
+        count = len(re.findall(r"\d", digits))
+        # Phase 6: "नंबर 3210" / "number 3210" = the end of a phone number, not 3,210
+        money = re.match(r"\s*(?:rupees|rs\b|रुपये|रुपए)", m.string[m.end():], re.IGNORECASE)
+        if count < MIN_ID_DIGITS and not (count == 4 and m.group(1).lower() in ("number", "नंबर")
+                                          and not m.group(2).strip() and not money):
             return m.group(0)
         return f"{m.group(1)}{m.group(2)}{_one_by_one(digits)}"
 
     text = _N_DIGIT.sub(n_digit, text)
     text = _HYPHENED_DIGITS.sub(lambda m: _one_by_one(m.group(0)), text)
     text = _CUED_ID.sub(cued_id, text)
+    text = _ENDING_DIGITS.sub(lambda m: f"{m.group(1)}{m.group(2)}{_one_by_one(m.group(3))}", text)
     return _LONG_ID.sub(lambda m: _one_by_one(m.group(0)), text)
 
 

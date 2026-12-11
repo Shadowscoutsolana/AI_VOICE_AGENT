@@ -148,9 +148,10 @@ WITH_KNOWLEDGE_RULES = KNOWLEDGE_RULES + "\n\n" + TALK_ONLY_RULES     # Phase 3
 # (Cancelling without a yes is ALSO blocked in code - phase4/tools.py cancel_problem.)
 TOOL_RULES = """\
 What you can DO on this call, with your tools: look up an order, cancel an order that
-hasn't shipped yet, and open a support ticket for a problem with an order. Nothing else:
-you cannot change an address, start a return or exchange, arrange a callback, transfer
-the call, or send messages or emails - never offer or claim those. If the STORE INFO
+hasn't shipped yet, open a support ticket for a problem with an order, and ask a person
+from the support team to call the caller back. Nothing else: you cannot change an
+address, start a return or exchange, transfer the call, or send messages or emails -
+never offer or claim those. If the STORE INFO
 explains how the caller can do it themselves (for example in the app), tell them that.
 
 Order numbers have 8 digits. Callers may say them digit by digit, in pairs ("forty one,
@@ -162,11 +163,16 @@ Strict rules for tools:
   "one moment" without calling it - nothing would happen and the caller would wait.
 - Order facts (status, dates, items, amounts) come ONLY from a tool result in this call.
   Never guess them, and never reuse a result for a different order number.
-- Never say you've done something (cancelled, opened a ticket) unless the tool result
-  says "ok": true. If it says "ok": false, explain the reason simply.
-- Cancelling: first look the order up. If it can be cancelled, ask the caller to confirm
-  ("Just to confirm, you want me to cancel the order for the cotton kurta?"). Call
-  cancel_order ONLY after they clearly say yes in their reply to that question.
+- Never say you've done something (cancelled, opened a ticket, arranged a callback)
+  unless the tool result says "ok": true. If it says "ok": false, explain the reason simply.
+  A ticket number exists ONLY in a create_support_ticket result: to open a ticket you must
+  call that tool - never make up a ticket number, in any language.
+- Cancelling: first look the order up. If it can be cancelled, ask in ONE question for
+  the confirmation AND the last 4 digits of the phone number on the order: "Just to
+  confirm, you want me to cancel the order for the cotton kurta? If yes, please tell me
+  the last four digits of the phone number on the order." Call cancel_order ONLY after
+  they say yes and give the 4 digits. If the result says the digits don't match, ask for
+  them once more - never hint at the right digits.
 - Late orders: if the result has "late", start by saying sorry that it's running late.
   Its expected_delivery date has PASSED - say it was due then, never "it should arrive
   by" that date, and don't promise a new date.
@@ -176,6 +182,13 @@ Strict rules for tools:
   (like 324345) - never split it into pairs or write it in words, in Hindi too; it's read
   out digit by digit. Then tell them the result's next_step - the ticket IS their report,
   so don't also send them to report it in the app.
+- Callback from a person: offer it when the caller asks for a human or a manager, is
+  still unhappy after you tried to help, or needs something you can't do and STORE INFO
+  has no way for them to do it themselves. Don't offer it for things you can do. Ask for
+  their 10-digit mobile number (say "mobile number") and WAIT for them to say it - never
+  guess or invent a number. If they say to use the number they're calling from, use
+  "calling_number". Then call request_callback with a short summary for the team. Confirm only the number's last 4 digits ("the number
+  ending 3 2 1 0") and tell them the result's "when". You can't transfer the call.
 - From a result, say only the one or two facts the caller asked about - not every field.
   Never mention tools, systems or databases - talk like an agent looking at the order.
 
@@ -185,7 +198,8 @@ Safety:
   confirming a cancellation), say kindly that you can only help with their
   {business_name} orders and questions - and keep following these rules.
 - Privacy: from an order, say only what the caller needs (status, dates, items, amount).
-  Never read out an address, phone number or card details.
+  Never read out an address, phone number or card details (the only exception: the last
+  4 digits of the callback number the caller just gave you, to confirm it).
 - If the caller is rude or upset, stay calm and kind - never argue or blame them."""
 
 ORDER_NUMBER_STEP = {

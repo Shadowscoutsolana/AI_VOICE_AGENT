@@ -15,5 +15,11 @@ Changing the delivery address, starting a return and asking for an exchange are 
 ## Support tickets
 A support ticket opened on a phone call works exactly like a "Need help" request from the app: the support team answers it within 24 hours by SMS and email. For damaged or wrong items, the team asks for photos in that reply, so the customer does not need to report the same problem again in the app.
 
+## Talking to a person (callback)
+The phone assistant cannot transfer a call. If a customer wants to talk to a person, or the assistant cannot solve the problem, the assistant takes the customer's mobile number and a person from the support team calls them back: within 2 hours between 9 AM and 9 PM, otherwise the next morning after 9 AM. Asking again does not create a second request.
+
+## Cancelling on the phone
+To cancel an order on a phone call, the customer must confirm the last 4 digits of the phone number on the order. This protects customers: nobody else can cancel their order just by knowing the order number. Customers who don't know those digits can cancel the order themselves in the app under "My Orders" before it ships.
+
 ## Languages
 Phone support is available in English and Hindi.

@@ -111,14 +111,34 @@ def count_digits(text: str) -> int:
     return count
 
 
+# Phase 6: not every number is an order number. What Sneha ASKED for says how long the
+# whole number is - checked in this order ("the last four digits of the PHONE number on
+# the ORDER" is 4 digits).
+LAST_DIGITS_ASK = ("last four", "last 4", "आखिरी चार", "आख़िरी चार", "आखिरी 4", "आख़िरी 4")
+PHONE_ASK = ("mobile", "phone", "मोबाइल", "फ़ोन", "फोन")
+PHONE_DIGITS = 10
+
+
+def expected_digits(agent_said: str, caller_said: str, order_words: tuple[str, ...]) -> int:
+    """How many digits make the WHOLE number being read out; 0 = we don't know."""
+    if mentions(agent_said, LAST_DIGITS_ASK):
+        return 4
+    if mentions(agent_said, PHONE_ASK):
+        return PHONE_DIGITS
+    if order_words and (mentions(agent_said, order_words) or mentions(caller_said, order_words)):
+        return ORDER_NUMBER_DIGITS
+    return 0
+
+
 def number_complete(agent_said: str, caller_said: str, order_words: tuple[str, ...],
-                    digits: int = ORDER_NUMBER_DIGITS) -> bool:
-    """An ORDER number is being read (Sneha asked for it, or the caller said "order")
-    and all of its digits are in -> nothing more is coming."""
-    if not order_words or digits <= 0:
+                    digits: int | None = None) -> bool:
+    """The number being read is known (order number, mobile number, last 4 digits) and
+    all of its digits are in -> nothing more is coming."""
+    if not order_words:
         return False
-    talking_orders = mentions(agent_said, order_words) or mentions(caller_said, order_words)
-    return talking_orders and count_digits(caller_said) >= digits
+    if digits is None:
+        digits = expected_digits(agent_said, caller_said, order_words)
+    return digits > 0 and count_digits(caller_said) >= digits
 
 
 def wants_patience(agent_said: str, caller_said: str,

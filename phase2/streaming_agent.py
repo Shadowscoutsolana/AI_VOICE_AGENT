@@ -25,7 +25,7 @@ she will "interrupt herself"):
 """
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import asyncio
 import os
 import sys
@@ -94,6 +94,9 @@ class Agent:
     browser's or phone line's input/output."""
     before_audio_out: list
     after_audio_out: list
+    # Phase 6: per-call facts the tools may use - the phone server puts the caller ID in
+    # "caller_number" so "call me back on this number" works on phone calls.
+    call_state: dict = field(default_factory=dict)
 
 
 def build_agent(
@@ -214,8 +217,9 @@ def build_agent(
     # Gemini answers from the result (a 2nd round). Meanwhile a cached filler phrase
     # plays, and the 2nd round gets this turn's STORE INFO again (tool_pipeline.py).
     tool_round = []
+    call_state: dict = {}
     if orders is not None:
-        register_order_tools(llm, orders, ToolFiller(context, lang))
+        register_order_tools(llm, orders, ToolFiller(context, lang), call_state)
         tool_round = [KnowledgeForToolRounds(retriever[0])]
 
     # 💾 The recorder must sit AFTER audio_out: only there does it see both the
@@ -235,7 +239,7 @@ def build_agent(
     ], after_audio_out=[
         *recorder,               # 💾 call_<time>.wav (L = caller, R = agent) + .txt
         aggregators.assistant(), # 📝 what the agent actually said -> context
-    ])
+    ], call_state=call_state)
 
 
 def load_knowledge_base(business: Business) -> KnowledgeBase:

@@ -53,6 +53,8 @@ class LanguageConfig:
     # silence during the second LLM round. lookup = check an order; action = cancel/ticket.
     filler_lookup: str = ""
     filler_action: str = ""
+    # Phase 6: said (cached audio) when a call reaches its time limit, then it ends.
+    time_up: str = ""
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -109,6 +111,8 @@ LANGUAGES: dict[str, LanguageConfig] = {
         order_words=("order",),
         filler_lookup="One moment, let me check.",
         filler_action="Okay, one moment.",
+        time_up="I'm sorry, we've reached the time limit for this call. If you still need "
+                "help, please call us again. Thank you for calling, goodbye!",
     ),
     "hi": LanguageConfig(
         code="hi",
@@ -181,6 +185,8 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
         order_words=("ऑर्डर", "आर्डर", "order"),
         filler_lookup="एक सेकंड, मैं देख लेती हूँ।",
         filler_action="ठीक है, बस एक सेकंड।",
+        time_up="माफ़ कीजिए, इस कॉल का समय पूरा हो गया है। और मदद चाहिए तो कृपया दोबारा कॉल करें। "
+                "कॉल करने के लिए धन्यवाद!",
     ),
 }
 

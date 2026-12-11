@@ -9,8 +9,9 @@ business gets its own file:
 The three functions below are what Gemini will be allowed to call (step 4.2):
 
     check_order_status(order_number)
-    cancel_order(order_number, reason)
+    cancel_order(order_number, phone_last4, reason)
     create_support_ticket(order_number, issue_type, description)
+    request_callback(phone_number, reason, summary, order_number)      (Phase 6)
 
 Design rules, because an LLM is the one calling them:
   * They NEVER raise for a caller mistake - they return {"ok": False, "error": ...,
@@ -24,8 +25,15 @@ Design rules, because an LLM is the one calling them:
   * A fresh sqlite connection per call: the functions will run in a worker thread
     (asyncio.to_thread) and sqlite connections shouldn't be shared across threads.
 
-NOT here yet: checking the caller OWNS the order (Phase 6 - identity). For now anyone
-who knows an order number can ask about it.
+Phase 6 - who may do what:
+  * LOOKING UP an order needs only its number - the result has no address, phone or
+    name, so a stranger who guesses a number learns little.
+  * CANCELLING changes the order, so it also needs the LAST 4 DIGITS of the phone
+    number on the order, checked here against the customers table. Banks and couriers
+    do the same on the phone. Wrong digits 3 times in one call -> locked for that call
+    (tools.py counts them), so nobody can just try 0000, 0001, 0002...
+  * A CALLBACK (hand-off to a person) is saved in the callbacks table for the support
+    team - the "human handoff" of a voice agent that can't transfer calls.
 """
 
 import random
@@ -74,6 +82,15 @@ CREATE TABLE IF NOT EXISTS tickets (
     status        TEXT NOT NULL DEFAULT 'open',
     created_at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS callbacks (     -- Phase 6: "a person will call you back"
+    id            INTEGER PRIMARY KEY,
+    phone         TEXT NOT NULL,          -- +91XXXXXXXXXX, the number to call back
+    order_number  TEXT REFERENCES orders(order_number),   -- NULL = not about one order
+    reason        TEXT NOT NULL,
+    summary       TEXT NOT NULL,          -- what the person calling back needs to know
+    status        TEXT NOT NULL DEFAULT 'pending',
+    created_at    TEXT NOT NULL
+);
 """
 
 # What each status means, in words the LLM can pass on.
@@ -99,6 +116,10 @@ PAYMENT_NAMES = {"upi": "UPI", "card": "card", "netbanking": "net banking",
 
 ISSUE_TYPES = ("damaged", "wrong_item", "missing_item", "not_received",
                "refund_delay", "other")
+CALLBACK_REASONS = ("asked_for_person", "still_unhappy", "cannot_help_on_call", "other")
+# Support hours are 9 AM - 9 PM (knowledge/about_and_support.md).
+CALLBACK_WHEN = ("a member of the support team will call them back within 2 hours if it's "
+                 "between 9 AM and 9 PM, otherwise the next morning after 9 AM")
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
@@ -121,6 +142,27 @@ def normalize_order_number(raw) -> tuple[str | None, str | None]:
     return None, f"got {len(digits)} digits ({digits}); order numbers have exactly 8 digits"
 
 
+def normalize_phone(raw) -> tuple[str | None, str | None]:
+    """An Indian mobile number: '98765 43210', '+91 98765-43210', '098765...' ->
+    ('+919876543210', None); anything else -> (None, why)."""
+    digits = re.sub(r"[^0-9]", "", str(raw or "").translate(_DEVANAGARI_DIGITS))
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        return None, (f"got {len(digits)} digits; a mobile number has 10 digits - ask for it again"
+                      if digits else "no number was given - ask for their 10-digit mobile number")
+    if digits[0] not in "6789":
+        return None, "Indian mobile numbers start with 6, 7, 8 or 9 - ask them to say it again"
+    return "+91" + digits, None
+
+
+def normalize_last4(raw) -> str | None:
+    digits = re.sub(r"[^0-9]", "", str(raw or "").translate(_DEVANAGARI_DIGITS))
+    return digits if len(digits) == 4 else None
+
+
 def _err(error: str, message: str, **extra) -> dict:
     return {"ok": False, "error": error, "message": message, **extra}
 
@@ -131,6 +173,7 @@ class OrderStore:
     def __init__(self, db_path: Path, today=None):
         self.db_path = Path(db_path)
         self._today = today              # tests can pin "today"; None = the real date
+        self._schema_ok = False
 
     # ---- helpers -------------------------------------------------------------------
     def today(self) -> date:
@@ -142,6 +185,9 @@ class OrderStore:
         conn = sqlite3.connect(self.db_path, timeout=5)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        if not self._schema_ok:          # a DB seeded before Phase 6 gets the new table
+            conn.executescript(SCHEMA)   # (all "IF NOT EXISTS": safe to repeat)
+            self._schema_ok = True
         return conn
 
     def _order(self, conn, number: str):
@@ -206,13 +252,29 @@ class OrderStore:
         return result
 
     # ---- tool 2 ----------------------------------------------------------------------
-    def cancel_order(self, order_number, reason: str = "") -> dict:
+    def cancel_order(self, order_number, phone_last4=None, reason: str = "") -> dict:
         number, why = normalize_order_number(order_number)
         if not number:
             return _err("invalid_order_number", why)
+        last4 = normalize_last4(phone_last4)
+        if last4 is None:
+            return _err("need_phone_last4", "before cancelling, ask for the LAST 4 DIGITS of the "
+                                            "phone number on the order (exactly 4 digits)")
         today = self.today().isoformat()
         with closing(self._connect()) as conn:
             with conn:                                   # one transaction: commit or roll back
+                # Phase 6: is this the order's owner? Checked HERE, so no prompt trick skips it.
+                owner = conn.execute(
+                    "SELECT c.phone FROM orders o JOIN customers c ON c.id = o.customer_id "
+                    "WHERE o.order_number = ?", (number,)).fetchone()
+                if owner is None:
+                    return self._not_found(number)
+                if not owner["phone"].endswith(last4):
+                    # Never say what the right digits are - that would defeat the check.
+                    return _err("phone_mismatch",
+                                "those 4 digits don't match the phone number on this order - "
+                                "not cancelled. Ask them to check and say the last 4 digits "
+                                "again; never tell them the right digits", order_number=number)
                 # The rule is IN the UPDATE: it only matches orders that haven't shipped.
                 # Check-then-update in two steps could race with the warehouse shipping it.
                 changed = conn.execute(
@@ -281,6 +343,52 @@ class OrderStore:
 
         return {"ok": True, "ticket_number": ticket, "already_existed": False,
                 "order_number": number, "issue_type": issue, "next_step": TICKET_NEXT_STEP}
+
+
+    # ---- tool 4 (Phase 6): hand-off to a person ------------------------------------
+    def request_callback(self, phone_number, reason: str = "other", summary: str = "",
+                         order_number=None) -> dict:
+        phone, why = normalize_phone(phone_number)
+        if not phone:
+            return _err("invalid_phone", why)
+        reason = str(reason or "other").strip().lower().replace(" ", "_")
+        if reason not in CALLBACK_REASONS:
+            reason = "other"                 # not worth failing the hand-off over a label
+        summary = " ".join(str(summary or "").split())[:500] or "(no summary given)"
+        number = None
+        if order_number not in (None, ""):
+            number, why = normalize_order_number(order_number)
+            if not number:
+                return _err("invalid_order_number", why)
+
+        with closing(self._connect()) as conn:
+            with conn:
+                if number and self._order(conn, number) is None:
+                    return self._not_found(number)
+                # Same caller asking twice -> one request, not two people calling them.
+                existing = conn.execute(
+                    "SELECT id FROM callbacks WHERE phone = ? AND status = 'pending'",
+                    (phone,)).fetchone()
+                if existing:
+                    conn.execute("UPDATE callbacks SET summary = summary || ' | ' || ? "
+                                 "WHERE id = ?", (summary, existing["id"]))
+                    request_id, already = existing["id"], True
+                else:
+                    request_id = conn.execute(
+                        "INSERT INTO callbacks (phone, order_number, reason, summary, created_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (phone, number, reason, summary,
+                         datetime.now().isoformat(timespec="seconds"))).lastrowid
+                    already = False
+        return {"ok": True, "callback_request": request_id, "already_existed": already,
+                "phone_ending": phone[-4:], "when": CALLBACK_WHEN,
+                "say": "confirm only the last 4 digits of the number, then tell them when"}
+
+    def pending_callbacks(self) -> list[dict]:
+        """For the support team (and the Phase 7 dashboard)."""
+        with closing(self._connect()) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM callbacks WHERE status = 'pending' ORDER BY id")]
 
 
 def order_db_path(business) -> Path:

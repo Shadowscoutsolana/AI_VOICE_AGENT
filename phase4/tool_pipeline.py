@@ -88,15 +88,18 @@ class ToolFiller:
                                                  num_channels=1))
 
 
-def register_order_tools(llm, store: OrderStore, filler: ToolFiller | None = None) -> None:
-    """Tell the LLM service which Python function answers each tool."""
+def register_order_tools(llm, store: OrderStore, filler: ToolFiller | None = None,
+                         call_state: dict | None = None) -> dict:
+    """Tell the LLM service which Python function answers each tool. Returns the call's
+    state dict (Phase 6: wrong-digit counter; the phone server adds the caller ID)."""
+    call_state = {} if call_state is None else call_state
 
     async def handler(params: FunctionCallParams) -> None:
         name, args = params.function_name, dict(params.arguments or {})
         t = time.perf_counter()
         # SQLite is blocking I/O -> a worker thread, so audio keeps flowing.
         result = await asyncio.to_thread(run_tool, store, name, args,
-                                       list(params.context.messages))
+                                       list(params.context.messages), call_state)
         ms = (time.perf_counter() - t) * 1000
         shown = ", ".join(f"{k}={v!r}" for k, v in args.items())
         print(f"🔧  {name}({shown}) -> {short_result(result)}  [{ms:.1f} ms]", flush=True)
@@ -109,6 +112,7 @@ def register_order_tools(llm, store: OrderStore, filler: ToolFiller | None = Non
 
     for tool in TOOLS:
         llm.register_function(tool.name, handler)
+    return call_state
 
 
 class KnowledgeForToolRounds(FrameProcessor):

@@ -68,7 +68,7 @@ tmp = Path(tempfile.mkdtemp(dir=ROOT / ".tmp")) / "orders.db"
 today = date(2026, 12, 12)
 seed(tmp, today)
 store = OrderStore(tmp, today=lambda: today)
-args = {"order_number": "52710468"}
+args = {"order_number": "52710468", "phone_last4": "0101"}
 
 r = run_tool(store, "cancel_order", args, [{"role": "assistant", "content": HELLO},
                                           {"role": "user", "content": "cancel 52710468"}])

@@ -80,6 +80,7 @@ class ToolChat:
             thinking_config=types.ThinkingConfig(thinking_level=level) if level else None)
         self.history: list[types.Content] = []   # what Gemini sees (incl. tool calls/results)
         self.plain: list[dict] = []              # text-only copy, for the document search
+        self.call_state: dict = {}               # Phase 6: wrong-digit counter, per call
         self.last_hits = []
 
     def say_first(self, text: str) -> None:
@@ -133,7 +134,8 @@ class ToolChat:
             parts = []
             for fc in calls:
                 t = time.perf_counter()
-                result = run_tool(self.store, fc.name, dict(fc.args or {}), self.plain)
+                result = run_tool(self.store, fc.name, dict(fc.args or {}), self.plain,
+                                  self.call_state)
                 turn.calls.append(ToolCall(fc.name, dict(fc.args or {}), result,
                                            (time.perf_counter() - t) * 1000))
                 parts.append(types.Part.from_function_response(name=fc.name, response=result))
