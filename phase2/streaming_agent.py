@@ -47,6 +47,7 @@ from tool_pipeline import (  # noqa: E402
     KnowledgeForToolRounds, ToolFiller, register_order_tools, tools_schema)
 from call_recorder import create_recorder  # noqa: E402  (same folder as this file)
 from call_ender import CallEnder  # noqa: E402
+from name_guard import NameGuard  # noqa: E402
 from voice import PROVIDER, SAMPLE_RATE, CreditMeter, create_tts, greeting_audio  # noqa: E402
 from hedged_llm import HedgedGoogleLLMService  # noqa: E402
 from interruptions import WordsInterruptStrategy  # noqa: E402
@@ -134,7 +135,10 @@ def build_pipeline(
     # 🔊 Streaming TTS: speaks as soon as a sentence is complete. Which company's
     # voice (Sarvam / Cartesia) is TTS_PROVIDER in .env - see voice.py. It also
     # strips [END_CALL] and counts the characters we're billed for.
-    tts = create_tts(lang, meter, business.pronunciations_for(lang.code))
+    # 4.4: the caller's name is said only in the thank-you and the goodbye (name_guard.py)
+    name_guard = NameGuard(lang.closing_phrases)
+    tts = create_tts(lang, meter, business.pronunciations_for(lang.code),
+                     extra_transforms=[name_guard.transform])
 
     # 👂 The conversation memory + turn detection, in two layers:
     #   1. Silero VAD (ML): "is this human speech?" - notices a short pause (stop_secs).
@@ -150,6 +154,7 @@ def build_pipeline(
     context = LLMContext(
         messages=[{"role": "assistant", "content": greeting}] if greeting else None,
         **({"tools": tools_schema()} if orders is not None else {}))
+    name_guard.context = context
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(

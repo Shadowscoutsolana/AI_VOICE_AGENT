@@ -87,6 +87,10 @@ STATUS_MEANING = {
     "return_in_progress": "return requested, pickup arranged",
     "refunded": "returned and refunded",
 }
+# 4.4: after a damage ticket she still said "report it in the app with photos" (the
+# knowledge base's self-service route) - the ticket IS the report.
+TICKET_NEXT_STEP = ("the support team will contact the customer about this ticket; "
+                    "they do NOT need to report the same problem again in the app")
 CANCELLABLE = ("placed", "packed")                 # the rule: only before shipping
 IN_TRANSIT = ("placed", "packed", "shipped", "out_for_delivery")
 
@@ -186,6 +190,11 @@ class OrderStore:
         if o["status"] in IN_TRANSIT:
             result["expected_delivery"] = spoken_date(expected)
             result["is_late"] = late
+            if late:     # 4.4: Gemini read the date but skipped the "late" part - spell it out
+                days = (today - date.fromisoformat(expected)).days
+                result["late"] = (f"running late - it was due {days} day{'s' if days > 1 else ''} "
+                                  f"ago and there is no new date yet; say sorry, and offer a "
+                                  f"ticket if they want one")
         if o["shipped_on"]:
             result["shipped_on"] = spoken_date(o["shipped_on"])
         if o["delivered_on"]:
@@ -256,7 +265,8 @@ class OrderStore:
                     return {"ok": True, "ticket_number": existing["ticket_number"],
                             "already_existed": True, "order_number": number,
                             "issue_type": issue,
-                            "created_on": spoken_date(existing["created_at"][:10])}
+                            "created_on": spoken_date(existing["created_at"][:10]),
+                            "next_step": TICKET_NEXT_STEP}
                 now = datetime.now().isoformat(timespec="seconds")
                 for _ in range(20):                      # random 6-digit number, retry on clash
                     ticket = str(random.randint(100000, 999999))
@@ -270,7 +280,7 @@ class OrderStore:
                     raise RuntimeError("could not pick a free ticket number")
 
         return {"ok": True, "ticket_number": ticket, "already_existed": False,
-                "order_number": number, "issue_type": issue}
+                "order_number": number, "issue_type": issue, "next_step": TICKET_NEXT_STEP}
 
 
 def order_db_path(business) -> Path:

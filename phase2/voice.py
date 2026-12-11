@@ -132,6 +132,14 @@ def _one_by_one(digits: str) -> str:
     return " ".join(re.findall(r"\d", digits))
 
 
+_SPLIT_CONTRACTION = re.compile(r"(\w) ['’](t|s|re|ll|ve|m|d)\b")
+
+
+def tidy_text(text: str) -> str:
+    """Gemini glitch seen in the 4.4 eval: "I can 't change" -> "I can't change"."""
+    return _SPLIT_CONTRACTION.sub(r"\1'\2", text)
+
+
 def speak_numbers(text: str, language: str = "en") -> str:
     """Write numbers the way the voice should SAY them (found in the 4.3 live calls):
       "8-digit order number"         -> "eight digit order number"   (Sarvam spelled out "digit")
@@ -159,17 +167,20 @@ def speak_numbers(text: str, language: str = "en") -> str:
     return _LONG_ID.sub(lambda m: _one_by_one(m.group(0)), text)
 
 
-def create_tts(lang, meter: CreditMeter, pronunciations: dict[str, str] | None = None):
+def create_tts(lang, meter: CreditMeter, pronunciations: dict[str, str] | None = None,
+               extra_transforms=()):
     """The voice service for this call. Every text passes three transforms first:
     strip [END_CALL] (never spoken), fix words the voice mispronounces (the business
     profile's "pronunciations"), then the credit meter (counts what IS spoken).
+    extra_transforms run after [END_CALL] is stripped (4.4: the name guard).
     Only the AUDIO changes - the transcript and Gemini still see the original words."""
     fixes = dict(pronunciations or {})
 
     async def pronounce(text: str, _text_type) -> str:
-        return fix_pronunciation(speak_numbers(text, lang.code), fixes)
+        return fix_pronunciation(speak_numbers(tidy_text(text), lang.code), fixes)
 
-    transforms = [("*", strip_end_call), ("*", pronounce), ("*", meter.count)]
+    transforms = ([("*", strip_end_call)] + [("*", t) for t in extra_transforms]
+                  + [("*", pronounce), ("*", meter.count)])
 
     if PROVIDER == "sarvam":
         from pipecat.services.sarvam.tts import SarvamTTSService, SarvamTTSSettings

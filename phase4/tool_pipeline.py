@@ -95,7 +95,8 @@ def register_order_tools(llm, store: OrderStore, filler: ToolFiller | None = Non
         name, args = params.function_name, dict(params.arguments or {})
         t = time.perf_counter()
         # SQLite is blocking I/O -> a worker thread, so audio keeps flowing.
-        result = await asyncio.to_thread(run_tool, store, name, args)
+        result = await asyncio.to_thread(run_tool, store, name, args,
+                                       list(params.context.messages))
         ms = (time.perf_counter() - t) * 1000
         shown = ", ".join(f"{k}={v!r}" for k, v in args.items())
         print(f"🔧  {name}({shown}) -> {short_result(result)}  [{ms:.1f} ms]", flush=True)

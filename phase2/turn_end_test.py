@@ -17,7 +17,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 from languages import get_language  # noqa: E402
 from turn_end import count_digits, wants_patience  # noqa: E402
-from voice import speak_numbers  # noqa: E402
+from voice import speak_numbers, tidy_text  # noqa: E402
 
 passed = failed = 0
 
@@ -97,6 +97,10 @@ for text, lang, want in [
         ("UPI refunds take 2-4 business days.", "en", "UPI refunds take 2-4 business days.")]:
     check(f"speak_numbers({text[:40]!r}...)", speak_numbers(text, lang), want)
 
+
+check("tidy_text: \"I can 't change\"", tidy_text("I can 't change it, it 's shipped."),
+      "I can't change it, it's shipped.")
+check("tidy_text: quotes left alone", tidy_text("tap 'Return' in the app"), "tap 'Return' in the app")
 
 # --- the real Pipecat strategy, timed like live call #2 -------------------------------
 # Smart-turn said INCOMPLETE at the pause, Deepgram had only sent "773105." -> our 🐢 wait

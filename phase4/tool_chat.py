@@ -133,7 +133,7 @@ class ToolChat:
             parts = []
             for fc in calls:
                 t = time.perf_counter()
-                result = run_tool(self.store, fc.name, dict(fc.args or {}))
+                result = run_tool(self.store, fc.name, dict(fc.args or {}), self.plain)
                 turn.calls.append(ToolCall(fc.name, dict(fc.args or {}), result,
                                            (time.perf_counter() - t) * 1000))
                 parts.append(types.Part.from_function_response(name=fc.name, response=result))

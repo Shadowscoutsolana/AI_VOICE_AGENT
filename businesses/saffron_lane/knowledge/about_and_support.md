@@ -9,8 +9,11 @@ Phone support is open every day from 9 AM to 9 PM, including Sundays. It is clos
 ## Other ways to reach support
 Customers can also contact support from the app or website: open "My Orders", choose the order, and tap "Need help". This creates a support request that the team answers within 24 hours. For questions not about an order, use "Help" in the app menu and then "Contact us".
 
-## What the phone agent can and cannot do
-The phone agent can explain our policies: delivery, returns, refunds, payments, sizes and products. The phone agent cannot yet look up a specific order, change an address, cancel an order or start a return. For those, the customer should use "My Orders" in the app or website.
+## What customers do themselves in the app
+Changing the delivery address, starting a return and asking for an exchange are done by the customer in the app or website under "My Orders": choose the order, then pick what they want to do. Orders can also be cancelled there before they ship.
+
+## Support tickets
+A support ticket opened on a phone call works exactly like a "Need help" request from the app: the support team answers it within 24 hours by SMS and email. For damaged or wrong items, the team asks for photos in that reply, so the customer does not need to report the same problem again in the app.
 
 ## Languages
 Phone support is available in English and Hindi.
