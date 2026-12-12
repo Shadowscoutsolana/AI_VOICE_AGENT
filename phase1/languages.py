@@ -55,6 +55,8 @@ class LanguageConfig:
     filler_action: str = ""
     # Phase 6: said (cached audio) when a call reaches its time limit, then it ends.
     time_up: str = ""
+    # Phase 8: said when NO language model answers (quota used up / outage), then it ends.
+    llm_down: str = ""
 
 
 LANGUAGES: dict[str, LanguageConfig] = {
@@ -113,6 +115,8 @@ LANGUAGES: dict[str, LanguageConfig] = {
         filler_action="Okay, one moment.",
         time_up="I'm sorry, we've reached the time limit for this call. If you still need "
                 "help, please call us again. Thank you for calling, goodbye!",
+        llm_down="I'm sorry, I'm having a technical problem right now. Please call us "
+                 "again in a few minutes. Goodbye!",
     ),
     "hi": LanguageConfig(
         code="hi",
@@ -187,6 +191,8 @@ Language: reply in natural Hinglish, the way people in India really talk on a su
         filler_action="ठीक है, बस एक सेकंड।",
         time_up="माफ़ कीजिए, इस कॉल का समय पूरा हो गया है। और मदद चाहिए तो कृपया दोबारा कॉल करें। "
                 "कॉल करने के लिए धन्यवाद!",
+        llm_down="माफ़ कीजिए, अभी मुझे एक तकनीकी समस्या आ रही है। कृपया कुछ मिनट बाद दोबारा "
+                 "कॉल करें। धन्यवाद!",
     ),
 }
 

@@ -156,6 +156,7 @@ def build_agent(
             temperature=0.4,
             max_tokens=300,
         ),
+        failure_text=lang.llm_down,     # Phase 8: no model answers -> sorry + hang up
     )
 
     # 🔊 Streaming TTS: speaks as soon as a sentence is complete. Which company's

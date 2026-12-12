@@ -20,6 +20,8 @@ saved greeting audio.
 Protection (this server is on the public internet, and every call costs credits):
   - the call link and the Exotel address carry a secret key (DEMO_KEY)
   - At most MAX_CALLS calls at once (free tiers!); more get a polite "busy" message.
+  - Phase 8: at most VISITOR_MAX_CALLS calls per visitor per VISITOR_WINDOW_MINUTES
+    (browser: by IP address, phone: by caller number) - phase8/limits.py.
 
 Run:   python phase5/run_phone.py     (starts this server + a public tunnel)
 """
@@ -34,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for folder in ("phase1", "phase2", "phase3", "phase4", "phase7"):
+for folder in ("phase1", "phase2", "phase3", "phase4", "phase7", "phase8"):
     sys.path.insert(0, str(ROOT / folder))
 
 import uvicorn  # noqa: E402
@@ -50,6 +52,7 @@ from turn_monitor import TurnMonitor  # noqa: E402
 from call_log import (CallRecord, EndReason, call_detail, log_call, mask_number,  # noqa: E402
                       recent_calls, totals)
 from call_recorder import transcript_entries  # noqa: E402
+from limits import VisitorLimit, visitor_ip, wait_text  # noqa: E402
 from voice import SAMPLE_RATE, CreditMeter, greeting_audio, phrase_audio  # noqa: E402
 
 from pipecat.frames.frames import EndWorkerFrame, OutputAudioRawFrame  # noqa: E402
@@ -73,6 +76,7 @@ from pipecat.transports.websocket.fastapi import (  # noqa: E402
 
 PORT = int(os.getenv("PHONE_PORT", "8765"))
 MAX_CALLS = int(os.getenv("MAX_CALLS", "2"))
+VISITORS = VisitorLimit()       # Phase 8: calls per visitor (VISITOR_MAX_CALLS / ..._MINUTES)
 # Phase 5.2 browser calls: if set, the page must carry ?key=<DEMO_KEY> - so a stranger who
 # finds the public tunnel address can't spend our API credits.
 DEMO_KEY = os.getenv("DEMO_KEY", "").strip()
@@ -256,6 +260,11 @@ async def exotel_stream(websocket: WebSocket):
         # Closing hands the call back to Exotel's flow (the Hangup step).
         print(f"📵 Exotel call from {caller}: refused "
               f"({'spend limit' if over_spend_limit() else 'all lines busy'})", flush=True)
+        await websocket.close()
+        return
+    if wait := VISITORS.check(caller if caller != "?" else ""):
+        print(f"📵 Exotel call from {mask_number(caller)}: too many calls - refused for "
+              f"{wait_text(wait)}", flush=True)
         await websocket.close()
         return
     line = pick_line(dialed)
@@ -483,7 +492,7 @@ async def config():
 
 
 @app.post("/api/offer")
-async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks):
+async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks, http: Request):
     data = request.request_data or {}
     if DEMO_KEY and not hmac.compare_digest(str(data.get("key", "")), DEMO_KEY):
         return JSONResponse({"error": "This demo needs an access key in the link."}, 403)
@@ -492,6 +501,10 @@ async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks):
                                       "please try again tomorrow."}, 503)
     if _active_calls >= MAX_CALLS:
         return JSONResponse({"error": "All lines are busy - please try again in a minute."}, 503)
+    if wait := VISITORS.check(visitor_ip(http.headers, http.client.host if http.client else None)):
+        print(f"📵 browser call refused: too many calls from one visitor", flush=True)
+        return JSONResponse({"error": f"You've made several calls in a short time - please "
+                                      f"try again in {wait_text(wait)}."}, 429)
     line = LINES.get(str(data.get("business", ""))) or pick_line("")
     language = pick_language(line, data.get("language"))
     meter, agent = take_agent(line, language)

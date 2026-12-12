@@ -13,7 +13,8 @@ What it does:
      free "quick tunnel" (tools/cloudflared.exe, no account needed) gives us a public
      https://<random>.trycloudflare.com address that forwards to localhost:8765.
      The address is new every run - nothing to configure.
-  2. ☎  Starts the phone server (phone_server.py) and prints the links.
+  2. ☎  Starts the phone server (phone_server.py) and prints the links: the call link,
+     your dashboard link, and the Exotel address.
   3. 📲 --exotel-call-me: Exotel, an Indian provider (Indian numbers, no international
      charges), calls your mobile. Exotel doesn't ask our server what to do - the call
      flow you built in Exotel's App Bazaar does: a "Voicebot" step holding our address
@@ -124,9 +125,11 @@ def main():
         if missing:
             sys.exit(f"❌ fill in {', '.join(missing)} in .env")
     # The link is public: without the key nobody can start a call (read by phone_server)
-    os.environ.setdefault("DEMO_KEY", secrets.token_urlsafe(8))
+    if not os.getenv("DEMO_KEY", "").strip():   # unset OR empty ("DEMO_KEY=" from .env.example)
+        os.environ["DEMO_KEY"] = secrets.token_urlsafe(8)
     # Phase 7: the dashboard shows everyone's calls - its own key, never handed out
-    os.environ.setdefault("ADMIN_KEY", secrets.token_urlsafe(12))
+    if not os.getenv("ADMIN_KEY", "").strip():   # unset OR empty ("ADMIN_KEY=" from .env.example)
+        os.environ["ADMIN_KEY"] = secrets.token_urlsafe(12)
 
     sys.path.insert(0, str(ROOT / "phase5"))
     import phone_server                              # loads the agent code (a few seconds)
