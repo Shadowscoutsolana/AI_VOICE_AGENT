@@ -163,7 +163,7 @@ def main() -> int:
         all_ok &= ok
         print(f"{'PASS' if ok else 'FAIL'}  {name}: {msg}")
 
-    print("\nAll keys working - ready for Phase 1!" if all_ok else "\nFix the FAIL lines above, then re-run.")
+    print("\nAll keys working - ready to run!" if all_ok else "\nFix the FAIL lines above, then re-run.")
     return 0 if all_ok else 1  # exit code 1 lets scripts/CI detect failure
 
 
