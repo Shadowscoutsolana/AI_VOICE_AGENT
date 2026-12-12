@@ -32,3 +32,6 @@ tools/
 
 # Phase 7: call log (holds caller data)
 logs/
+
+# Personal notes (the phase plan) - only on this computer
+docs/
