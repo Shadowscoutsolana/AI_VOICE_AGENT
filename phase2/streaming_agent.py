@@ -97,6 +97,10 @@ class Agent:
     # Phase 6: per-call facts the tools may use - the phone server puts the caller ID in
     # "caller_number" so "call me back on this number" works on phone calls.
     call_state: dict = field(default_factory=dict)
+    # Phase 7: the conversation (transcript + tool calls for the call log) and the
+    # recording's file name in recordings/
+    context: object = None
+    recording: str | None = None
 
 
 def build_agent(
@@ -239,7 +243,8 @@ def build_agent(
     ], after_audio_out=[
         *recorder,               # 💾 call_<time>.wav (L = caller, R = agent) + .txt
         aggregators.assistant(), # 📝 what the agent actually said -> context
-    ], call_state=call_state)
+    ], call_state=call_state, context=context,
+        recording=recorder[0].wav_name if recorder else None)
 
 
 def load_knowledge_base(business: Business) -> KnowledgeBase:

@@ -29,3 +29,6 @@ businesses/*/data/
 
 # Phase 5: downloaded tools (cloudflared tunnel)
 tools/
+
+# Phase 7: call log (holds caller data)
+logs/

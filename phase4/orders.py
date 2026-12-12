@@ -384,6 +384,25 @@ class OrderStore:
                 "phone_ending": phone[-4:], "when": CALLBACK_WHEN,
                 "say": "confirm only the last 4 digits of the number, then tell them when"}
 
+    def open_tickets(self) -> list[dict]:
+        """For the support team's queue (Phase 7 dashboard)."""
+        with closing(self._connect()) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT ticket_number, order_number, issue_type, description, created_at "
+                "FROM tickets WHERE status = 'open' ORDER BY created_at DESC")]
+
+    def mark_callback_done(self, callback_id: int) -> bool:
+        """The team has called the customer back (dashboard button). True if it changed."""
+        with closing(self._connect()) as conn, conn:
+            return conn.execute("UPDATE callbacks SET status = 'done' WHERE id = ? AND "
+                                "status = 'pending'", (int(callback_id),)).rowcount == 1
+
+    def close_ticket(self, ticket_number: str) -> bool:
+        """The team has solved the ticket (dashboard button). True if it changed."""
+        with closing(self._connect()) as conn, conn:
+            return conn.execute("UPDATE tickets SET status = 'closed' WHERE ticket_number = ? "
+                                "AND status = 'open'", (str(ticket_number),)).rowcount == 1
+
     def pending_callbacks(self) -> list[dict]:
         """For the support team (and the Phase 7 dashboard)."""
         with closing(self._connect()) as conn:

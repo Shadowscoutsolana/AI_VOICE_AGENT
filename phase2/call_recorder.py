@@ -45,23 +45,32 @@ def _message_text(content) -> str:
     return str(content)
 
 
-def save_transcript(context: LLMContext, path: Path) -> None:
-    names = {"user": "👤 Caller", "assistant": "🤖 Agent"}
-    lines = []
-    for msg in context.get_messages():
+def transcript_entries(messages) -> list[dict]:
+    """The call as a list of {"who": "caller" / "agent" / "tool" / "result", "text"}.
+    Used for the .txt file and (Phase 7) the call log / dashboard."""
+    out = []
+    for msg in messages:
         if not isinstance(msg, dict):
             continue  # skip provider-specific entries (e.g. Gemini thought signatures)
         # Phase 4: a tool call is an assistant message with no words - show the call
         # and its result instead of an empty "🤖 Agent:" line.
         for call in msg.get("tool_calls") or []:
             fn = call.get("function", {})
-            lines.append(f"   🔧 {fn.get('name')}({fn.get('arguments', '')})")
+            out.append({"who": "tool", "text": f"{fn.get('name')}({fn.get('arguments', '')})"})
         if msg.get("role") == "tool":
-            lines.append(f"   ↳ {_message_text(msg.get('content', '')).strip()[:200]}")
-        if msg.get("role") not in names or msg.get("tool_calls"):
+            out.append({"who": "result",
+                        "text": _message_text(msg.get('content', '')).strip()[:200]})
+        if msg.get("role") not in ("user", "assistant") or msg.get("tool_calls"):
             continue  # skip system prompt / tool messages (shown above)
         text = _message_text(msg.get('content', '')).replace("[END_CALL]", "").strip()  # never spoken
-        lines.append(f"{names[msg['role']]}: {text}")
+        if text:
+            out.append({"who": "caller" if msg["role"] == "user" else "agent", "text": text})
+    return out
+
+
+def save_transcript(context: LLMContext, path: Path) -> None:
+    shown = {"caller": "👤 Caller: ", "agent": "🤖 Agent: ", "tool": "   🔧 ", "result": "   ↳ "}
+    lines = [shown[e["who"]] + e["text"] for e in transcript_entries(context.get_messages())]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -78,6 +87,7 @@ def create_recorder(context: LLMContext) -> AudioBufferProcessor:
         auto_start_recording=True,
     )
     state = {"wav": None, "seconds": 0.0}
+    recorder.wav_name = wav_path.name          # Phase 7: the call log links the recording
 
     @recorder.event_handler("on_track_audio_data")
     async def on_chunk(proc, user_audio: bytes, agent_audio: bytes, sample_rate: int, _ch: int):

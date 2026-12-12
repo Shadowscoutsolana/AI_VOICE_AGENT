@@ -1,0 +1,1 @@
+{"date": "2026-12-12T03:00:00", "model": "gemini-3.5-flash-lite", "passed": 31, "total": 34, "failed": ["damaged item -> ticket", "hi hinglish pairs", "hi handoff: asks for a person"], "median_tool_turn_s": 2.1, "median_plain_turn_s": 1.1, "note": "first Phase 6 run, before the fixes (from .tmp/eval6c.log)"}

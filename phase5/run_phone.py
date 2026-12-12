@@ -125,6 +125,8 @@ def main():
             sys.exit(f"❌ fill in {', '.join(missing)} in .env")
     # The link is public: without the key nobody can start a call (read by phone_server)
     os.environ.setdefault("DEMO_KEY", secrets.token_urlsafe(8))
+    # Phase 7: the dashboard shows everyone's calls - its own key, never handed out
+    os.environ.setdefault("ADMIN_KEY", secrets.token_urlsafe(12))
 
     sys.path.insert(0, str(ROOT / "phase5"))
     import phone_server                              # loads the agent code (a few seconds)
@@ -134,6 +136,8 @@ def main():
     print(f"\n📞 CALL SNEHA (any browser, also on your phone):\n   "
           f"{public_url}/?key={os.environ['DEMO_KEY']}\n   (the link works in ~10 s, once the "
           f"server has loaded; a new link every run)\n", flush=True)
+    print(f"📊 DASHBOARD (only for you - don't share this link):\n   "
+          f"{public_url}/dashboard?key={os.environ['ADMIN_KEY']}\n", flush=True)
     wss = public_url.replace("https://", "wss://", 1)
     print(f"☎  EXOTEL (Indian number): paste this into the Voicebot step of your call flow:\n   "
           f"{wss}/exotel?key={os.environ['DEMO_KEY']}&language={args.language}\n", flush=True)

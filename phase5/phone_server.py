@@ -34,11 +34,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for folder in ("phase1", "phase2", "phase3", "phase4"):
+for folder in ("phase1", "phase2", "phase3", "phase4", "phase7"):
     sys.path.insert(0, str(ROOT / folder))
 
 import uvicorn  # noqa: E402
-from fastapi import BackgroundTasks, FastAPI, WebSocket  # noqa: E402
+from fastapi import BackgroundTasks, FastAPI, Request, WebSocket  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from loguru import logger  # noqa: E402
 
@@ -47,6 +47,9 @@ from business import BusinessError, available_businesses, load_business  # noqa:
 from languages import get_language  # noqa: E402
 from orders import normalize_phone, open_order_store  # noqa: E402
 from turn_monitor import TurnMonitor  # noqa: E402
+from call_log import (CallRecord, EndReason, call_detail, log_call, mask_number,  # noqa: E402
+                      recent_calls, totals)
+from call_recorder import transcript_entries  # noqa: E402
 from voice import SAMPLE_RATE, CreditMeter, greeting_audio, phrase_audio  # noqa: E402
 
 from pipecat.frames.frames import EndWorkerFrame, OutputAudioRawFrame  # noqa: E402
@@ -73,6 +76,10 @@ MAX_CALLS = int(os.getenv("MAX_CALLS", "2"))
 # Phase 5.2 browser calls: if set, the page must carry ?key=<DEMO_KEY> - so a stranger who
 # finds the public tunnel address can't spend our API credits.
 DEMO_KEY = os.getenv("DEMO_KEY", "").strip()
+# Phase 7: the dashboard shows every caller's calls - a DIFFERENT key from the call link,
+# which you hand out to people. Empty = no key needed (local use only).
+ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()
+EVAL_HISTORY = ROOT / "evals" / "history.jsonl"
 # Phase 6 limits - a public demo link must not be able to drain the voice credit:
 #   * every call ends politely after CALL_MAX_MINUTES (a normal support call takes 2-4)
 #   * once the calls of THIS server run have spent SPEND_LIMIT_RUPEES, new calls are refused
@@ -263,6 +270,106 @@ async def exotel_stream(websocket: WebSocket):
                    label=f"Exotel call {call.call_id}", t_open=t_open, caller_number=caller)
 
 
+# --- dashboard (Phase 7.2): what the support team looks at ---------------------------
+def _admin_ok(request: Request) -> bool:
+    return not ADMIN_KEY or hmac.compare_digest(request.query_params.get("key", ""), ADMIN_KEY)
+
+
+def _forbidden() -> JSONResponse:
+    return JSONResponse({"error": "This page needs the admin key in the link."}, 403)
+
+
+def _eval_history() -> list[dict]:
+    import json
+    if not EVAL_HISTORY.exists():
+        return []
+    runs = []
+    for line in EVAL_HISTORY.read_text(encoding="utf-8").splitlines():
+        try:
+            runs.append(json.loads(line))
+        except ValueError:
+            continue
+    return runs[-30:]
+
+
+def _support_queue() -> tuple[list[dict], list[dict]]:
+    """Open tickets + pending callbacks of every business. Phone numbers masked."""
+    tickets, callbacks = [], []
+    for line in LINES.values():
+        if line.orders is None:
+            continue
+        for t in line.orders.open_tickets():
+            tickets.append({**t, "business": line.business.name, "business_id": line.business.id})
+        for c in line.orders.pending_callbacks():
+            callbacks.append({"id": c["id"], "business": line.business.name,
+                              "business_id": line.business.id,
+                              "phone": mask_number(c["phone"]), "order_number": c["order_number"],
+                              "reason": c["reason"], "summary": c["summary"],
+                              "created_at": c["created_at"]})
+    return tickets, callbacks
+
+
+@app.get("/dashboard")
+async def dashboard_page():
+    return FileResponse(WEB / "dashboard.html")
+
+
+@app.get("/api/dashboard")
+async def dashboard_data(request: Request):
+    if not _admin_ok(request):
+        return _forbidden()
+    calls = await asyncio.to_thread(recent_calls, 2000)
+    tickets, callbacks = await asyncio.to_thread(_support_queue)
+    return {"totals": await asyncio.to_thread(totals), "calls": calls,
+            "tickets": tickets, "callbacks": callbacks, "evals": _eval_history(),
+            "businesses": [{"id": l.business.id, "name": l.business.name,
+                            "agent": l.business.agent_name} for l in LINES.values()],
+            "active_calls": _active_calls, "spent_this_run": round(_spent_rupees, 2)}
+
+
+@app.get("/api/calls/{call_id}")
+async def call_page_data(call_id: int, request: Request):
+    if not _admin_ok(request):
+        return _forbidden()
+    detail = await asyncio.to_thread(call_detail, call_id)
+    return detail or JSONResponse({"error": "no such call"}, 404)
+
+
+def _find_line(business: str):
+    line = LINES.get(business)
+    return line if line is not None and line.orders is not None else None
+
+
+@app.post("/api/callbacks/{business}/{callback_id}/done")
+async def callback_done(business: str, callback_id: int, request: Request):
+    if not _admin_ok(request):
+        return _forbidden()
+    line = _find_line(business)
+    ok = bool(line) and await asyncio.to_thread(line.orders.mark_callback_done, callback_id)
+    return {"ok": ok} if ok else JSONResponse({"ok": False, "error": "not found or already done"}, 404)
+
+
+@app.post("/api/tickets/{business}/{ticket_number}/close")
+async def ticket_close(business: str, ticket_number: str, request: Request):
+    if not _admin_ok(request):
+        return _forbidden()
+    line = _find_line(business)
+    ok = bool(line) and await asyncio.to_thread(line.orders.close_ticket, ticket_number)
+    return {"ok": ok} if ok else JSONResponse({"ok": False, "error": "not found or already closed"}, 404)
+
+
+@app.get("/recordings/{name}")
+async def recording(name: str, request: Request):
+    import re
+    if not _admin_ok(request):
+        return _forbidden()
+    path = ROOT / "recordings" / name
+    # only our own file names - never a path like ../../.env
+    if not re.fullmatch(r"call_\d{8}_\d{6}\.wav", name) or not path.exists():
+        return JSONResponse({"error": "no such recording"}, 404)
+    return FileResponse(path, media_type="audio/wav")
+
+
 def over_spend_limit() -> bool:
     return SPEND_LIMIT_RUPEES > 0 and _spent_rupees >= SPEND_LIMIT_RUPEES
 
@@ -293,7 +400,8 @@ async def run_call(transport, line: Line, language: str, meter: CreditMeter,
     pipeline = Pipeline([transport.input(), *agent.before_audio_out,
                          transport.output(), *agent.after_audio_out])
     monitor = TurnMonitor()
-    worker = PipelineWorker(pipeline, observers=[monitor], params=PipelineParams(
+    end_reason = EndReason()               # Phase 7: why the call ended, for the call log
+    worker = PipelineWorker(pipeline, observers=[monitor, end_reason], params=PipelineParams(
         enable_metrics=True, audio_in_sample_rate=PIPELINE_IN_RATE,
         audio_out_sample_rate=SAMPLE_RATE))
     # 👋 the saved greeting goes straight out - she speaks first, at no voice cost
@@ -302,7 +410,9 @@ async def run_call(transport, line: Line, language: str, meter: CreditMeter,
 
     @transport.event_handler("on_client_disconnected")
     async def on_hangup(*_):
-        print("📴 caller hung up", flush=True)
+        if end_reason.reason is None:
+            end_reason.reason = "caller hung up"
+            print("📴 caller hung up", flush=True)
         await worker.cancel()
 
     if greet_when_connected:              # WebRTC: audio flows only once the peer connects
@@ -319,6 +429,7 @@ async def run_call(transport, line: Line, language: str, meter: CreditMeter,
         await worker.queue_frames([greeting])
     time_limit = asyncio.create_task(end_at_time_limit(worker, line.time_up[language],
                                                        CALL_MAX_SECONDS))
+    started_at, t_start = time.strftime("%Y-%m-%dT%H:%M:%S"), time.time()
     try:
         await runner.run()
     finally:
@@ -331,6 +442,21 @@ async def run_call(transport, line: Line, language: str, meter: CreditMeter,
             print(f"💰 this server run: ₹{_spent_rupees:.2f} of its ₹{SPEND_LIMIT_RUPEES:.0f} "
                   f"limit{' - new calls are now refused' if over_spend_limit() else ''}",
                   flush=True)
+        # 🗂 Phase 7: one row in logs/calls.db for the dashboard
+        try:
+            messages = agent.context.get_messages() if agent.context else []
+            call_id = await asyncio.to_thread(log_call, CallRecord(
+                started_at=started_at, duration_s=time.time() - t_start,
+                channel="browser" if label.lower().startswith("browser") else "exotel",
+                business=line.business.id, language=language, caller=phone,
+                waits=monitor.waits, llm_waits=monitor.llm_waits, detections=monitor.detections,
+                messages=messages, transcript=transcript_entries(messages),
+                ended_by=end_reason.reason or "ended", voice_chars=meter.call_chars,
+                voice_cost_rupees=meter.cost(meter.call_chars), recording=agent.recording))
+            print(f"🗂  logged as call #{call_id} (ended by: {end_reason.reason or 'ended'})",
+                  flush=True)
+        except Exception as e:               # logging must never break the server
+            logger.error(f"call log failed: {e}")
         if _active_calls == 0:
             refill_spares()                  # nobody on the line: safe to build
 
@@ -394,6 +520,8 @@ def main():
     load_lines()
     print(f"\n☎  server on http://localhost:{PORT} - browser call page: /   Exotel: /exotel "
           f"- max {MAX_CALLS} calls at once", flush=True)
+    print(f"   📊 dashboard: http://localhost:{PORT}/dashboard"
+          f"{'?key=' + ADMIN_KEY if ADMIN_KEY else ''}", flush=True)
     print(f"   limits: {CALL_MAX_SECONDS / 60:g} min per call, ₹{SPEND_LIMIT_RUPEES:g} of voice "
           f"per server run (CALL_MAX_MINUTES / SPEND_LIMIT_RUPEES in .env)", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

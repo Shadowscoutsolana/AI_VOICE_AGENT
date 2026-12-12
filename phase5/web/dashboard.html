@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice agent console</title>
+<style>
+/* ---- tokens: the validated reference palette (one data series = blue), light + dark ---- */
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --surface-2: #f3f3f2; --line: rgba(11,11,11,.10);
+  --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --series: #257de0; --series-soft: rgba(37,125,224,.10); --accent: #257de0;
+  --good: #0aac23; --good-text: #006c10; --critical: #dc3c3d; --warning: #fbb315;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --surface-2: #222222; --line: rgba(255,255,255,.10);
+    --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --series: #338ced; --series-soft: rgba(51,140,237,.14); --accent: #338ced;
+    --good-text: #53c556; --shadow: none;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --surface-2: #222222; --line: rgba(255,255,255,.10);
+  --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+  --series: #338ced; --series-soft: rgba(51,140,237,.14); --accent: #338ced;
+  --good-text: #53c556; --shadow: none;
+}
+
+/* ---- layout ---- */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--page); color: var(--ink); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+.app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--line); padding: 18px 14px;
+           display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+.logo { width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: #fff;
+        display: grid; place-items: center; font-weight: 700; font-size: 16px; }
+.brand-name { font-weight: 600; line-height: 1.2; }
+.brand-sub { color: var(--ink-2); font-size: 12px; }
+.nav { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0;
+       border-radius: 8px; background: none; cursor: pointer; text-align: left; color: var(--ink-2); }
+.nav:hover { background: var(--surface-2); color: var(--ink); }
+.nav.active { background: var(--series-soft); color: var(--ink); font-weight: 600; }
+.nav svg { width: 18px; height: 18px; flex: none; }
+.nav .count { margin-left: auto; font-size: 12px; background: var(--surface-2); border: 1px solid var(--line);
+              border-radius: 999px; padding: 0 7px; color: var(--ink); font-weight: 600; }
+.sidebar-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 12px 8px 0; display: grid; gap: 10px; }
+.agent { display: flex; align-items: center; gap: 10px; }
+.avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--series-soft); color: var(--accent);
+          display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; }
+.ghost-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 10px;
+             cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.ghost-btn:hover { background: var(--surface-2); }
+.ghost-btn:disabled { opacity: .5; cursor: default; }
+
+.content { padding: 22px 28px 60px; min-width: 0; }
+.topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.topbar h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+.topbar .sub { color: var(--ink-2); margin-top: 2px; }
+.status { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: 13px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface);
+        border-radius: 999px; padding: 3px 10px; font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); flex: none; }
+.dot.live { background: var(--good); box-shadow: 0 0 0 3px rgba(10,172,35,.18); }
+.dot.off { background: var(--critical); }
+
+.filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
+.seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; color: var(--ink-2); }
+.seg button.on { background: var(--surface-2); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+select, input[type=search] { border: 1px solid var(--line); background: var(--surface); border-radius: 9px;
+                             padding: 6px 10px; min-height: 34px; }
+input[type=search] { min-width: 240px; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; box-shadow: var(--shadow); }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.card h2 { font-size: 14.5px; margin: 0; font-weight: 600; }
+.card .hint { color: var(--ink-2); font-size: 12.5px; }
+.grid { display: grid; gap: 14px; }
+.kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 14px; }
+.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 14px; }
+.kpi .label { color: var(--ink-2); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+.kpi .value { font-size: 28px; font-weight: 650; letter-spacing: -.02em; margin-top: 6px; line-height: 1.15; }
+.kpi.hero .value { font-size: 48px; }
+.kpi .delta { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; min-height: 18px; }
+.delta .good { color: var(--good-text); font-weight: 600; }
+.delta .bad { color: var(--critical); font-weight: 600; }
+
+/* ---- charts ---- */
+svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .label-ink { fill: var(--ink); font-size: 12px; }
+.hit { cursor: pointer; outline: none; }
+.hit:focus-visible { stroke: var(--ink); stroke-width: 1; }
+.loading { opacity: .55; transition: opacity .2s; }
+#tooltip { position: fixed; pointer-events: none; z-index: 50; display: none; min-width: 140px;
+           background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px;
+           padding: 8px 11px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.16); }
+#tooltip .v { font-weight: 650; font-size: 14px; }
+#tooltip .k { color: var(--ink-2); }
+#tooltip .key { display: inline-block; width: 12px; height: 2px; background: var(--series); vertical-align: middle; margin-right: 6px; }
+
+/* ---- tables ---- */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--ink-2); font-weight: 500; font-size: 12px; padding: 8px 10px;
+     border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--surface); }
+td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tbody tr.row { cursor: pointer; }
+tbody tr.row:hover { background: var(--surface-2); }
+.tag { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px;
+       padding: 1px 9px; font-size: 12px; white-space: nowrap; background: var(--surface); }
+.muted { color: var(--ink-2); }
+.nowrap { white-space: nowrap; }
+.table-wrap { overflow: auto; }
+.pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; color: var(--ink-2); font-size: 13px; }
+
+/* ---- empty states ---- */
+.empty { display: grid; place-items: center; text-align: center; padding: 34px 16px; color: var(--ink-2); }
+.empty svg { width: 34px; height: 34px; color: var(--axis); margin-bottom: 8px; }
+.empty b { color: var(--ink); font-weight: 600; display: block; margin-bottom: 2px; }
+.empty code { background: var(--surface-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; font-size: 12px; }
+
+/* ---- status (icon + label, never colour alone) ---- */
+.st { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; }
+.st svg { width: 14px; height: 14px; }
+.st.ok { color: var(--good-text); }
+.st.fail { color: var(--critical); }
+
+/* ---- call drawer ---- */
+#backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; z-index: 30; }
+#drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(620px, 100vw); background: var(--surface);
+          border-left: 1px solid var(--line); z-index: 40; transform: translateX(100%); transition: transform .22s ease;
+          display: flex; flex-direction: column; }
+#drawer.open { transform: none; }
+.drawer-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; }
+.drawer-body { padding: 18px 20px 30px; overflow: auto; }
+.mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 4px 0 16px; }
+.mini div { background: var(--surface-2); border-radius: 10px; padding: 9px 11px; }
+.mini .k { color: var(--ink-2); font-size: 12px; }
+.mini .v { font-weight: 650; font-size: 16px; font-variant-numeric: tabular-nums; }
+.section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin: 18px 0 8px; font-weight: 600; }
+.actions-list { display: grid; gap: 6px; }
+.action { display: flex; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; }
+.msg { display: flex; gap: 9px; margin: 10px 0; }
+.msg.caller { flex-direction: row-reverse; }
+.bubble { padding: 8px 12px; border-radius: 12px; max-width: 80%; background: var(--surface-2); }
+.msg.agent .bubble { background: var(--series-soft); }
+.who { font-size: 11px; color: var(--ink-2); margin-bottom: 1px; }
+.toolline { font: 12px ui-monospace, Consolas, monospace; color: var(--ink-2); margin: 4px 0 4px 39px; overflow-wrap: anywhere; }
+audio { width: 100%; margin-top: 4px; }
+
+.view { display: none; }
+.view.on { display: block; }
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
+  .sidebar-foot, .brand-sub { display: none; }
+  .two, .kpis { grid-template-columns: 1fr 1fr; }
+}
+</style>
+</head>
+<body class="viz-root">
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="logo" id="logo">S</div>
+      <div><div class="brand-name" id="brandName">Voice agent</div><div class="brand-sub">Support console</div></div></div>
+    <button class="nav active" data-view="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</button>
+    <button class="nav" data-view="calls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>Calls<span class="count" id="navCalls">0</span></button>
+    <button class="nav" data-view="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Support queue<span class="count" id="navQueue">0</span></button>
+    <button class="nav" data-view="quality"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg>Quality</button>
+    <div class="sidebar-foot">
+      <div class="agent"><div class="avatar" id="agentInitial">S</div>
+        <div><div id="agentName" style="font-weight:600">Sneha</div><div class="muted" style="font-size:12px" id="agentState">AI voice agent</div></div></div>
+      <button class="ghost-btn" id="themeBtn" title="Switch light / dark">◐ <span id="themeLabel">Theme</span></button>
+    </div>
+  </aside>
+
+  <div class="content">
+    <div class="topbar">
+      <div><h1 id="pageTitle">Overview</h1><div class="sub" id="pageSub">How the voice agent is doing</div></div>
+      <div class="status">
+        <span class="pill"><span class="dot" id="liveDot"></span><span id="liveText">connecting…</span></span>
+        <span id="updated"></span>
+        <button class="ghost-btn" id="refreshBtn" title="Refresh now">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="filters" id="filters">
+      <div class="seg" id="range" role="group" aria-label="Date range">
+        <button data-r="today">Today</button><button data-r="7" class="on">7 days</button>
+        <button data-r="30">30 days</button><button data-r="all">All time</button>
+      </div>
+      <select id="fChannel" aria-label="Line"><option value="">All lines</option><option value="browser">Browser</option>
+        <option value="exotel">Exotel (phone)</option></select>
+      <select id="fLang" aria-label="Language"><option value="">All languages</option><option value="en">English</option><option value="hi">Hindi</option></select>
+    </div>
+
+    <!-- OVERVIEW -->
+    <section class="view on" id="view-overview">
+      <div class="grid kpis" id="kpis"></div>
+      <div class="grid two">
+        <div class="card"><div class="card-head"><h2>Call volume</h2><span class="hint">calls per day</span></div><div id="volChart"></div></div>
+        <div class="card"><div class="card-head"><h2>Response time</h2><span class="hint">average seconds from the caller stopping to the agent speaking</span></div><div id="rtChart"></div></div>
+      </div>
+      <div class="grid two">
+        <div class="card"><div class="card-head"><h2>Outcomes</h2><span class="hint">what the agent did on the call</span></div><div id="outChart"></div></div>
+        <div class="card"><div class="card-head"><h2>How calls ended</h2></div><div id="endChart"></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Latest calls</h2><button class="ghost-btn" data-goto="calls">View all calls →</button></div>
+        <div class="table-wrap" id="latest"></div></div>
+    </section>
+
+    <!-- CALLS -->
+    <section class="view" id="view-calls">
+      <div class="card">
+        <div class="card-head"><h2 id="callsCount">Calls</h2>
+          <input type="search" id="search" placeholder="Search call #, outcome, caller …4 digits" aria-label="Search calls"></div>
+        <div class="table-wrap" id="callsTable"></div>
+        <div class="pager" id="pager"></div>
+      </div>
+    </section>
+
+    <!-- SUPPORT QUEUE -->
+    <section class="view" id="view-queue">
+      <div class="grid" style="gap:14px">
+        <div class="card"><div class="card-head"><h2>Callbacks to make</h2><span class="hint">callers who asked to talk to a person</span></div><div class="table-wrap" id="cbTable"></div></div>
+        <div class="card"><div class="card-head"><h2>Open support tickets</h2><span class="hint">problems the team must fix - the caller is contacted within 24 h</span></div><div class="table-wrap" id="tkTable"></div></div>
+      </div>
+    </section>
+
+    <!-- QUALITY -->
+    <section class="view" id="view-quality">
+      <div class="grid two">
+        <div class="card"><div class="card-head"><h2>Test score over time</h2><span class="hint">% of scripted test conversations passed</span></div><div id="qChart"></div></div>
+        <div class="card"><div class="card-head"><h2>How quality is checked</h2></div>
+          <div class="muted" style="line-height:1.65">Each run of <code>phase4/tool_eval.py</code> plays scripted callers through the real language model -
+            order lookups in digits, pairs and Hindi, cancellations with the phone check, refusals, tickets, hand-offs,
+            prompt-injection and privacy attempts - and checks every reply and every action. Full runs are saved and appear here.</div></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Runs</h2></div><div class="table-wrap" id="qTable"></div></div>
+    </section>
+  </div>
+</div>
+
+<div id="backdrop"></div>
+<aside id="drawer" aria-label="Call details"><div class="drawer-head"><div id="dHead"></div>
+  <button class="ghost-btn" id="dClose" aria-label="Close">✕</button></div><div class="drawer-body" id="dBody"></div></aside>
+<div id="tooltip" role="status"></div>
+
+<script>
+"use strict";
+// ---------- setup ----------
+const P = new URLSearchParams(location.search);
+const KEY = P.get("key") || "";
+const Q = KEY ? `?key=${encodeURIComponent(KEY)}` : "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DAY = 86400000;
+const state = { data: null, range: "7", channel: "", lang: "", view: "overview", page: 0, search: "" };
+
+// theme: ?theme=, then saved choice, else the OS setting
+const savedTheme = P.get("theme") || localStorage.getItem("dash-theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+function currentTheme() { return document.documentElement.dataset.theme ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); }
+function themeLabel() { $("themeLabel").textContent = currentTheme() === "dark" ? "Light mode" : "Dark mode"; }
+$("themeBtn").onclick = () => { const t = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t; localStorage.setItem("dash-theme", t); themeLabel(); render(); };
+themeLabel();
+
+// ---------- formatting ----------
+const fmtDate = d => d.toLocaleDateString([], { day: "numeric", month: "short" });
+const fmtWhen = iso => { const d = new Date(iso); return `${fmtDate(d)}, ${d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`; };
+const fmtDur = s => s >= 3600 ? `${Math.floor(s/3600)}h ${Math.round(s%3600/60)}m` : s >= 60 ? `${Math.floor(s/60)}m ${String(Math.round(s%60)).padStart(2,"0")}s` : `${Math.round(s)}s`;
+const sec = v => v == null ? "–" : `${v.toFixed(2)} s`;
+const money = v => `₹${(v || 0).toFixed(2)}`;
+const cap = s => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
+const CHANNEL = { browser: "Browser", exotel: "Exotel" };
+const LANG = { en: "English", hi: "Hindi" };
+const ACTIONS = ["cancelled", "ticket", "callback"];
+
+const ICON = {
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+  inbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5 5h14l1 8v6H4v-6z"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12l5 5 9-10"/></svg>',
+  fail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+const empty = (icon, title, text) => `<div class="empty">${ICON[icon]}<div><b>${title}</b>${text}</div></div>`;
+// full message in the calls lists, a short one inside charts
+const NO_CALLS = (short) => state.data && state.data.calls.length
+  ? empty("chart", "No calls in this period", short ? "" : "Try a longer date range or clear the filters.")
+  : empty(short ? "chart" : "phone", short ? "No data yet" : "No calls yet",
+          short ? "" : "Calls appear here automatically a few seconds after they end.");
+
+// ---------- tooltip ----------
+const tip = $("tooltip");
+function showTip(ev, html) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const r = ev.target.getBoundingClientRect ? ev.target.getBoundingClientRect() : null;
+  const x = ev.clientX ?? (r ? r.left + r.width / 2 : 0), y = ev.clientY ?? (r ? r.top : 0);
+  tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 10) + "px";
+  tip.style.top = Math.max(8, y - tip.offsetHeight - 12) + "px";
+}
+const hideTip = () => tip.style.display = "none";
+function bindHits(root, items, html, onClick) {
+  root.querySelectorAll(".hit").forEach(el => {
+    const it = items[+el.dataset.i];
+    const show = ev => { el.classList.add("hover"); showTip(ev, html(it)); };
+    el.addEventListener("pointermove", show);
+    el.addEventListener("focus", show);
+    el.addEventListener("pointerleave", hideTip); el.addEventListener("blur", hideTip);
+    if (onClick) { el.addEventListener("click", () => onClick(it));
+      el.addEventListener("keydown", e => { if (e.key === "Enter") onClick(it); }); }
+  });
+}
+
+// ---------- data slicing (every number on the page comes from the same slice) ----------
+function rangeBounds(range) {
+  const now = new Date(), startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (range === "today") return [startToday, new Date(+startToday + DAY)];
+  if (range === "all") return [null, null];
+  const days = +range;
+  return [new Date(+startToday - (days - 1) * DAY), new Date(+startToday + DAY)];
+}
+function prevBounds(range) {
+  const [a, b] = rangeBounds(range);
+  return a ? [new Date(+a - (b - a)), a] : [null, null];
+}
+function slice(calls, [a, b]) {
+  return calls.filter(c => {
+    const t = new Date(c.started_at);
+    if (a && (t < a || t >= b)) return false;
+    if (state.channel && c.channel !== state.channel) return false;
+    if (state.lang && c.language !== state.lang) return false;
+    return true;
+  });
+}
+function stats(calls) {
+  const replies = calls.reduce((s, c) => s + c.replies, 0);
+  const waited = calls.filter(c => c.avg_wait_s != null);
+  const wReplies = waited.reduce((s, c) => s + c.replies, 0);
+  return {
+    calls: calls.length, replies,
+    avgWait: wReplies ? waited.reduce((s, c) => s + c.avg_wait_s * c.replies, 0) / wReplies : null,
+    resolved: calls.filter(c => ACTIONS.some(a => c.outcome.includes(a))).length,
+    callbacks: calls.filter(c => c.outcome.includes("callback")).length,
+    cost: calls.reduce((s, c) => s + (c.voice_cost_rupees || 0), 0),
+    seconds: calls.reduce((s, c) => s + c.duration_s, 0),
+  };
+}
+
+// ---------- KPI tiles ----------
+function delta(cur, prev, goodWhen, fmt) {
+  if (state.range === "all" || prev == null || cur == null) return "";
+  const word = { today: "yesterday", 7: "previous 7 days", 30: "previous 30 days" }[state.range];
+  if (prev === 0 && cur === 0) return `<span class="muted">no change vs ${word}</span>`;
+  if (prev === 0) return `<span class="muted">new vs ${word}</span>`;
+  const d = cur - prev, arrow = d > 0 ? "▲" : d < 0 ? "▼" : "■";
+  const cls = !goodWhen || d === 0 ? "" : (d < 0) === (goodWhen === "down") ? "good" : "bad";
+  return `<span class="${cls}">${arrow} ${fmt(Math.abs(d))}</span> vs ${word}`;
+}
+function kpis(cur, prev) {
+  const pct = s => s.calls ? Math.round(100 * s.resolved / s.calls) : null;
+  const tile = (label, value, d, hero) => `<div class="card kpi${hero ? " hero" : ""}"><div class="label">${label}</div>
+    <div class="value">${value}</div><div class="delta">${d}</div></div>`;
+  return tile("Average response time", cur.avgWait == null ? "–" : `${cur.avgWait.toFixed(2)} s`,
+              delta(cur.avgWait, prev.avgWait, "down", v => `${v.toFixed(2)} s`), true)
+    + tile("Calls", cur.calls.toLocaleString(), delta(cur.calls, prev.calls, null, v => v))
+    + tile("Resolved by the agent", pct(cur) == null ? "–" : `${pct(cur)}%`,
+           delta(pct(cur), pct(prev), "up", v => `${v} pts`))
+    + tile("Handed to a person", cur.callbacks, delta(cur.callbacks, prev.callbacks, null, v => v))
+    + tile("Voice cost", money(cur.cost), delta(cur.cost, prev.cost, null, v => money(v)));
+}
+
+// ---------- charts (SVG: one series, recessive grid, 2px gaps, 4px rounded data ends) ----------
+function niceStep(raw) { if (raw <= 0) return 1; const p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= raw); }
+function axis(max, ticks = 4) { const step = niceStep(max / ticks); return { step, n: Math.max(1, Math.ceil(max / step)) }; }
+const barPath = (x, y, w, h, r) => { r = Math.min(r, w / 2, h); if (h <= 0) return "";
+  return `M${x},${y+h}V${y+r}Q${x},${y} ${x+r},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h}Z`; };
+const hBarPath = (x, y, w, h, r) => { r = Math.min(r, h / 2, w); if (w <= 0) return "";
+  return `M${x},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h-r}Q${x+w},${y+h} ${x+w-r},${y+h}H${x}Z`; };
+
+function buckets(calls) {           // per day (per hour for "today")
+  const [a, b] = rangeBounds(state.range);
+  let start = a, end = b, hourly = state.range === "today";
+  if (!start) {                       // all time: from the first call (at most 90 days shown)
+    const first = calls.length ? new Date(Math.min(...calls.map(c => +new Date(c.started_at)))) : new Date();
+    start = new Date(first.getFullYear(), first.getMonth(), first.getDate());
+    end = new Date(new Date().setHours(24, 0, 0, 0));
+    if ((end - start) / DAY > 90) start = new Date(+end - 90 * DAY);
+  }
+  const size = hourly ? 3600000 : DAY, out = [];
+  for (let t = +start; t < +end; t += size) out.push({ t: new Date(t), calls: [] });
+  calls.forEach(c => { const i = Math.floor((new Date(c.started_at) - start) / size); if (out[i]) out[i].calls.push(c); });
+  return { out, hourly };
+}
+const bucketLabel = (b, hourly) => hourly ? b.t.toLocaleTimeString([], { hour: "2-digit" }) : fmtDate(b.t);
+
+function volumeChart(calls) {
+  if (!calls.length) return NO_CALLS(true);
+  const { out, hourly } = buckets(calls);
+  const W = 560, H = 210, L = 32, R = 6, T = 8, B = 24;
+  const top = Math.max(1, ...out.map(b => b.calls.length)), { step, n } = axis(top);
+  const max = step * n, y = v => T + (H - T - B) * (1 - v / max);
+  const slot = (W - L - R) / out.length, bw = Math.max(2, Math.min(28, slot - 2));
+  let g = "";
+  for (let i = 0; i <= n; i++) { const v = step * i;
+    g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${i ? "--grid" : "--axis"})"/>`
+       + `<text x="${L-6}" y="${y(v)+4}" text-anchor="end">${Number.isInteger(v) ? v : v.toFixed(1)}</text>`; }
+  const every = Math.ceil(out.length / 7);
+  out.forEach((b, i) => {
+    const x = L + i * slot + (slot - bw) / 2;
+    g += `<path d="${barPath(x, y(b.calls.length), bw, y(0) - y(b.calls.length), 4)}" fill="var(--series)"/>`
+       + `<rect class="hit" tabindex="0" data-i="${i}" x="${L + i*slot}" y="${T}" width="${slot}" height="${H-T-B}" fill="transparent" aria-label="${bucketLabel(b, hourly)}: ${b.calls.length} calls"/>`;
+    if (i % every === 0) g += `<text x="${L + i*slot + slot/2}" y="${H-6}" text-anchor="middle">${bucketLabel(b, hourly)}</text>`;
+  });
+  setTimeout(() => bindHits($("volChart"), out, b => `<div class="v">${b.calls.length} call${b.calls.length === 1 ? "" : "s"}</div>
+    <div class="k">${bucketLabel(b, hourly)}${b.calls.length ? " · " + fmtDur(b.calls.reduce((s, c) => s + c.duration_s, 0)) + " talked" : ""}</div>`));
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Calls per ${hourly ? "hour" : "day"}">${g}</svg>`;
+}
+
+function responseChart(calls) {
+  const withWait = calls.filter(c => c.avg_wait_s != null);
+  if (!withWait.length) return calls.length ? empty("chart", "No replies measured", "These calls ended before the agent answered a question.") : NO_CALLS(true);
+  const { out, hourly } = buckets(withWait);
+  const pts = out.map((b, i) => { const r = b.calls.reduce((s, c) => s + c.replies, 0);
+    return { i, b, v: r ? b.calls.reduce((s, c) => s + c.avg_wait_s * c.replies, 0) / r : null, n: b.calls.length }; });
+  const W = 560, H = 210, L = 38, R = 10, T = 8, B = 24;
+  const top = Math.max(...pts.filter(p => p.v != null).map(p => p.v)), { step, n } = axis(top);
+  const max = step * n, y = v => T + (H - T - B) * (1 - v / max);
+  const slot = (W - L - R) / out.length, x = i => L + i * slot + slot / 2;
+  let g = "";
+  for (let i = 0; i <= n; i++) { const v = step * i;
+    g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${i ? "--grid" : "--axis"})"/>`
+       + `<text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v.toFixed(step < 1 ? 1 : 0)} s</text>`; }
+  // line segments only between days that HAVE calls next to each other (no invented values)
+  let d = "", prev = null;
+  pts.forEach(p => { if (p.v == null) { prev = null; return; }
+    d += `${prev ? "L" : "M"}${x(p.i)},${y(p.v)}`; prev = p; });
+  g += `<path d="${d}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  pts.forEach(p => { if (p.v != null) g += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="4" fill="var(--series)" stroke="var(--surface)" stroke-width="2"/>`; });
+  g += `<line id="xhair" x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="var(--axis)" stroke-dasharray="3 3" visibility="hidden"/>`;
+  const every = Math.ceil(out.length / 7);
+  pts.forEach(p => {
+    g += `<rect class="hit" tabindex="0" data-i="${p.i}" x="${L + p.i*slot}" y="${T}" width="${slot}" height="${H-T-B}" fill="transparent" aria-label="${bucketLabel(p.b, hourly)}: ${p.v == null ? "no calls" : p.v.toFixed(2) + " seconds"}"/>`;
+    if (p.i % every === 0) g += `<text x="${x(p.i)}" y="${H-6}" text-anchor="middle">${bucketLabel(p.b, hourly)}</text>`;
+  });
+  setTimeout(() => {
+    const root = $("rtChart"), xh = root.querySelector("#xhair");
+    bindHits(root, pts, p => p.v == null ? `<div class="k">${bucketLabel(p.b, hourly)}</div><div>no calls</div>`
+      : `<div><span class="key"></span><span class="v">${p.v.toFixed(2)} s</span></div><div class="k">${bucketLabel(p.b, hourly)} · ${p.n} call${p.n === 1 ? "" : "s"}</div>`);
+    root.querySelectorAll(".hit").forEach(el => {
+      el.addEventListener("pointerenter", () => { xh.setAttribute("x1", x(+el.dataset.i)); xh.setAttribute("x2", x(+el.dataset.i)); xh.setAttribute("visibility", "visible"); });
+      el.addEventListener("pointerleave", () => xh.setAttribute("visibility", "hidden"));
+    });
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Average response time per ${hourly ? "hour" : "day"}">${g}</svg>`;
+}
+
+function hbarChart(id, rows, total) {
+  if (!total) return NO_CALLS(true);
+  rows = rows.filter(r => r[1] > 0);
+  const W = 520, rowH = 34, L = 130, R = 70, H = rows.length * rowH + 4;
+  const max = Math.max(...rows.map(r => r[1]));
+  let g = "";
+  rows.forEach(([name, n], i) => {
+    const yy = 2 + i * rowH, w = (W - L - R) * n / max;
+    g += `<text class="label-ink" x="${L - 10}" y="${yy + 21}" text-anchor="end">${esc(name)}</text>`
+       + `<path d="${hBarPath(L, yy + 8, w, 18, 4)}" fill="var(--series)"/>`
+       + `<text class="label-ink" x="${L + w + 8}" y="${yy + 21}">${n} <tspan fill="var(--ink-2)">· ${Math.round(100 * n / total)}%</tspan></text>`
+       + `<rect class="hit" tabindex="0" data-i="${i}" x="0" y="${yy}" width="${W}" height="${rowH}" fill="transparent" aria-label="${esc(name)}: ${n}"/>`;
+  });
+  setTimeout(() => bindHits($(id), rows, ([name, n]) => `<div class="v">${n} of ${total} calls</div><div class="k">${esc(name)} · ${Math.round(100*n/total)}%</div>`));
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">${g}</svg>`;
+}
+function outcomeRows(calls) {
+  const names = [["cancelled", "Order cancelled"], ["ticket", "Ticket opened"], ["callback", "Callback booked"],
+                 ["order lookup", "Order looked up"], ["talk only", "Answered a question"]];
+  return names.map(([k, label]) => [label, calls.filter(c => c.outcome.split(", ").includes(k)).length]);
+}
+function endedRows(calls) {
+  const names = [["goodbye", "Said goodbye"], ["caller hung up", "Caller hung up"], ["silence", "Caller went silent"],
+                 ["time limit", "Reached time limit"]];
+  const known = new Set(names.map(n => n[0]));
+  return [...names.map(([k, label]) => [label, calls.filter(c => c.ended_by === k).length]),
+          ["Other", calls.filter(c => !known.has(c.ended_by)).length]];
+}
+
+// ---------- tables ----------
+function outcomeTag(o) { return o.split(", ").map(x => `<span class="tag">${esc(cap(x))}</span>`).join(" "); }
+function callsTable(calls, compact) {
+  if (!calls.length) return NO_CALLS();
+  return `<table><thead><tr><th>Call</th><th>Started</th><th>Line</th>${compact ? "" : "<th>Language</th><th>Caller</th>"}
+    <th class="num">Duration</th>${compact ? "" : '<th class="num">Replies</th>'}<th class="num">Response</th>
+    <th>Outcome</th>${compact ? "" : "<th>Ended</th>"}<th class="num">Cost</th></tr></thead><tbody>${calls.map(c => `
+    <tr class="row" tabindex="0" data-id="${c.id}"><td><b>#${c.id}</b></td><td class="nowrap">${fmtWhen(c.started_at)}</td>
+    <td>${CHANNEL[c.channel] || esc(c.channel)}</td>${compact ? "" : `<td>${LANG[c.language] || esc(c.language)}</td><td class="muted">${esc(c.caller || "–")}</td>`}
+    <td class="num">${fmtDur(c.duration_s)}</td>${compact ? "" : `<td class="num">${c.replies}</td>`}<td class="num">${sec(c.avg_wait_s)}</td>
+    <td>${outcomeTag(c.outcome)}</td>${compact ? "" : `<td class="muted">${esc(cap(c.ended_by))}</td>`}
+    <td class="num">${money(c.voice_cost_rupees)}</td></tr>`).join("")}</tbody></table>`;
+}
+function bindRows(root) {
+  root.querySelectorAll("tr.row").forEach(tr => {
+    tr.onclick = () => openCall(+tr.dataset.id);
+    tr.onkeydown = e => { if (e.key === "Enter") openCall(+tr.dataset.id); };
+  });
+}
+
+// ---------- call drawer ----------
+async function openCall(id) {
+  $("dHead").innerHTML = `<div style="font-weight:650;font-size:17px">Call #${id}</div><div class="muted">loading…</div>`;
+  $("dBody").innerHTML = "";
+  $("drawer").classList.add("open"); $("backdrop").style.display = "block";
+  const r = await fetch(`/api/calls/${id}${Q}`);
+  if (!r.ok) { $("dBody").innerHTML = empty("phone", "Couldn't load this call", ""); return; }
+  const c = await r.json();
+  $("dHead").innerHTML = `<div style="font-weight:650;font-size:17px">Call #${c.id}</div>
+    <div class="muted">${fmtWhen(c.started_at)} · ${CHANNEL[c.channel] || esc(c.channel)} · ${LANG[c.language] || esc(c.language)}${c.caller ? " · caller " + esc(c.caller) : ""}</div>`;
+  const tools = c.tools.length ? `<div class="actions-list">${c.tools.map(t => `<div class="action">
+      <span><b>${esc(t.name.replaceAll("_", " "))}</b> <span class="muted">${esc(t.detail || "")}</span></span>
+      ${t.ok ? `<span class="st ok">${ICON.ok}Done</span>` : `<span class="st fail">${ICON.fail}${esc((t.error || "failed").replaceAll("_", " "))}</span>`}
+    </div>`).join("")}</div>` : `<div class="muted">No actions - the agent answered questions only.</div>`;
+  const convo = c.transcript.map(e => {
+    if (e.who === "caller" || e.who === "agent") return `<div class="msg ${e.who}"><div class="avatar">${e.who === "agent" ? esc((state.agent || "S")[0]) : "C"}</div>
+      <div class="bubble"><div class="who">${e.who === "agent" ? esc(state.agent || "Agent") : "Caller"}</div>${esc(e.text)}</div></div>`;
+    return `<div class="toolline">${e.who === "tool" ? "→ " : "← "}${esc(e.text)}</div>`;
+  }).join("");
+  $("dBody").innerHTML = `
+    <div class="mini">
+      <div><div class="k">Duration</div><div class="v">${fmtDur(c.duration_s)}</div></div>
+      <div><div class="k">Replies</div><div class="v">${c.replies}</div></div>
+      <div><div class="k">Avg response</div><div class="v">${sec(c.avg_wait_s)}</div></div>
+      <div><div class="k">Slowest response</div><div class="v">${sec(c.worst_wait_s)}</div></div>
+      <div><div class="k">LLM first word</div><div class="v">${sec(c.avg_llm_s)}</div></div>
+      <div><div class="k">Voice cost</div><div class="v">${money(c.voice_cost_rupees)}</div></div>
+    </div>
+    <div class="muted">Outcome: ${outcomeTag(c.outcome)} · Ended: ${esc(cap(c.ended_by))}</div>
+    ${c.recording ? `<div class="section-title">Recording</div><audio controls preload="none" src="/recordings/${encodeURIComponent(c.recording)}${Q}"></audio>
+      <div class="muted" style="font-size:12px">Stereo: left channel = caller, right channel = agent.</div>` : ""}
+    <div class="section-title">Actions taken</div>${tools}
+    <div class="section-title">Transcript</div>${convo || '<div class="muted">No transcript.</div>'}`;
+}
+function closeDrawer() { $("drawer").classList.remove("open"); $("backdrop").style.display = "none"; }
+$("dClose").onclick = closeDrawer; $("backdrop").onclick = closeDrawer;
+addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+
+// ---------- support queue ----------
+async function act(url, btn) {
+  btn.disabled = true;
+  const r = await fetch(url + Q, { method: "POST" });
+  if (r.ok) load(); else { btn.disabled = false; btn.textContent = "Try again"; }
+}
+function queue(d) {
+  $("cbTable").innerHTML = d.callbacks.length ? `<table><thead><tr><th>Phone</th><th>Reason</th><th>Summary for the team</th>
+    <th>Order</th><th>Requested</th><th></th></tr></thead><tbody>${d.callbacks.map(c => `<tr>
+    <td class="nowrap"><b>${esc(c.phone || "–")}</b></td><td class="nowrap">${esc(cap(c.reason.replaceAll("_", " ")))}</td>
+    <td>${esc(c.summary)}</td><td>${esc(c.order_number || "–")}</td><td class="nowrap muted">${fmtWhen(c.created_at)}</td>
+    <td class="num"><button class="ghost-btn" data-act="/api/callbacks/${encodeURIComponent(c.business_id)}/${c.id}/done">Mark done</button></td>
+    </tr>`).join("")}</tbody></table>` : empty("inbox", "No callbacks waiting", "When a caller asks for a person, the request appears here.");
+  $("tkTable").innerHTML = d.tickets.length ? `<table><thead><tr><th>Ticket</th><th>Order</th><th>Issue</th>
+    <th>Description</th><th>Opened</th><th></th></tr></thead><tbody>${d.tickets.map(t => `<tr>
+    <td class="nowrap"><b>${esc(t.ticket_number)}</b></td><td>${esc(t.order_number)}</td><td class="nowrap">${esc(cap(t.issue_type.replaceAll("_", " ")))}</td>
+    <td>${esc(t.description)}</td><td class="nowrap muted">${fmtWhen(t.created_at)}</td>
+    <td class="num"><button class="ghost-btn" data-act="/api/tickets/${encodeURIComponent(t.business_id)}/${encodeURIComponent(t.ticket_number)}/close">Close</button></td>
+    </tr>`).join("")}</tbody></table>` : empty("inbox", "No open tickets", "Tickets the agent opens on calls appear here.");
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act, b));
+}
+
+// ---------- quality ----------
+function quality(evals) {
+  if (!evals.length) {
+    $("qChart").innerHTML = empty("chart", "No test runs yet", "Run <code>python phase4/tool_eval.py</code> to add one.");
+    $("qTable").innerHTML = empty("chart", "No test runs yet", ""); return;
+  }
+  const pts = evals.map((e, i) => ({ e, i, v: 100 * e.passed / e.total }));
+  const W = 560, H = 210, L = 40, R = 14, T = 10, B = 24, y = v => T + (H - T - B) * (1 - v / 100);
+  const x = i => pts.length === 1 ? (L + W - R) / 2 : L + (W - L - R) * i / (pts.length - 1);
+  let g = "";
+  [0, 25, 50, 75, 100].forEach(v => g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v ? "--grid" : "--axis"})"/>`
+    + `<text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}%</text>`);
+  g += `<path d="${pts.map((p, k) => `${k ? "L" : "M"}${x(p.i)},${y(p.v)}`).join("")}" fill="none" stroke="var(--series)" stroke-width="2"/>`;
+  pts.forEach(p => g += `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="4.5" fill="var(--series)" stroke="var(--surface)" stroke-width="2"/>`
+    + `<rect class="hit" tabindex="0" data-i="${p.i}" x="${x(p.i) - 14}" y="${T}" width="28" height="${H-T-B}" fill="transparent"/>`);
+  const last = pts[pts.length - 1];
+  g += `<text class="label-ink" x="${Math.min(x(last.i) + 8, W - 40)}" y="${y(last.v) - 8}">${Math.round(last.v)}%</text>`;
+  $("qChart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Test score per run">${g}</svg>`;
+  bindHits($("qChart"), pts, p => `<div class="v">${p.e.passed}/${p.e.total} passed (${Math.round(p.v)}%)</div><div class="k">${fmtWhen(p.e.date)} · ${esc(p.e.model)}</div>`);
+  $("qTable").innerHTML = `<table><thead><tr><th>Run</th><th>Model</th><th class="num">Passed</th><th class="num">Score</th>
+    <th class="num">Median reply with a tool</th><th>Failed cases</th></tr></thead><tbody>${evals.slice().reverse().map(e => `<tr>
+    <td class="nowrap">${fmtWhen(e.date)}</td><td>${esc(e.model)}</td><td class="num">${e.passed}/${e.total}</td>
+    <td class="num"><b>${Math.round(100 * e.passed / e.total)}%</b></td>
+    <td class="num">${e.median_tool_turn_s == null ? "–" : e.median_tool_turn_s.toFixed(1) + " s"}</td>
+    <td>${(e.failed || []).length ? (e.failed || []).map(f => `<span class="tag">${esc(f)}</span>`).join(" ") : '<span class="st ok">' + ICON.ok + 'all passed</span>'}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+
+// ---------- page ----------
+const TITLES = { overview: ["Overview", "How the voice agent is doing"], calls: ["Calls", "Every call, with transcript and recording"],
+                 queue: ["Support queue", "Work the agent handed to the team"], quality: ["Quality", "Automatic test conversations"] };
+function show(view) {
+  state.view = view;
+  document.querySelectorAll(".nav").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("on", v.id === "view-" + view));
+  $("filters").style.display = view === "overview" || view === "calls" ? "flex" : "none";
+  [$("pageTitle").textContent, $("pageSub").textContent] = TITLES[view];
+  history.replaceState(null, "", `#${view}`);
+}
+document.querySelectorAll(".nav").forEach(b => b.onclick = () => show(b.dataset.view));
+document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => show(b.dataset.goto));
+document.querySelectorAll("#range button").forEach(b => b.onclick = () => {
+  state.range = b.dataset.r; state.page = 0;
+  document.querySelectorAll("#range button").forEach(x => x.classList.toggle("on", x === b)); render(); });
+$("fChannel").onchange = e => { state.channel = e.target.value; state.page = 0; render(); };
+$("fLang").onchange = e => { state.lang = e.target.value; state.page = 0; render(); };
+$("search").oninput = e => { state.search = e.target.value.trim().toLowerCase(); state.page = 0; render(); };
+
+function render() {
+  const d = state.data; if (!d) return;
+  const cur = slice(d.calls, rangeBounds(state.range)), prev = slice(d.calls, prevBounds(state.range));
+  const curS = stats(cur), prevS = state.range === "all" ? {} : stats(prev);
+  $("kpis").innerHTML = kpis(curS, prevS);
+  $("volChart").innerHTML = volumeChart(cur);
+  $("rtChart").innerHTML = responseChart(cur);
+  $("outChart").innerHTML = hbarChart("outChart", outcomeRows(cur), cur.length);
+  $("endChart").innerHTML = hbarChart("endChart", endedRows(cur), cur.length);
+  $("latest").innerHTML = callsTable(cur.slice(0, 6), true); bindRows($("latest"));
+  // calls page: same slice + search, 25 per page
+  const s = state.search;
+  const list = s ? cur.filter(c => `#${c.id} ${c.outcome} ${c.caller || ""} ${c.ended_by} ${c.channel}`.toLowerCase().includes(s)) : cur;
+  const pages = Math.max(1, Math.ceil(list.length / 25)); state.page = Math.min(state.page, pages - 1);
+  $("callsCount").textContent = `${list.length.toLocaleString()} call${list.length === 1 ? "" : "s"}`;
+  $("callsTable").innerHTML = callsTable(list.slice(state.page * 25, state.page * 25 + 25), false); bindRows($("callsTable"));
+  $("pager").innerHTML = list.length > 25 ? `<span>Page ${state.page + 1} of ${pages}</span><span>
+    <button class="ghost-btn" id="pgPrev" ${state.page ? "" : "disabled"}>← Previous</button>
+    <button class="ghost-btn" id="pgNext" ${state.page < pages - 1 ? "" : "disabled"}>Next →</button></span>` : "";
+  if ($("pgPrev")) { $("pgPrev").onclick = () => { state.page--; render(); }; $("pgNext").onclick = () => { state.page++; render(); }; }
+  $("navCalls").textContent = d.calls.length;
+}
+
+async function load() {
+  document.querySelector(".content").classList.add("loading");
+  try {
+    const r = await fetch(`/api/dashboard${Q}`);
+    if (r.status === 403) { $("liveText").textContent = "admin key needed"; $("liveDot").className = "dot off";
+      document.querySelector(".content").classList.remove("loading");
+      $("kpis").innerHTML = ""; $("view-overview").innerHTML = `<div class="card">${empty("inbox", "This console needs the admin key",
+        "Open the dashboard link printed by <code>run_phone.py</code> - it ends with <code>?key=…</code>.")}</div>`; return; }
+    const d = await r.json();
+    d.calls.sort((x, y) => y.started_at.localeCompare(x.started_at));   // newest first
+    state.data = d;
+    const b = d.businesses[0];
+    if (b) { $("brandName").textContent = b.name; state.agent = b.agent; $("agentName").textContent = b.agent;
+             $("logo").textContent = b.name[0]; $("agentInitial").textContent = b.agent[0]; document.title = `${b.name} · voice agent console`; }
+    $("liveDot").className = "dot live";
+    $("liveText").textContent = d.active_calls ? `${d.active_calls} call${d.active_calls === 1 ? "" : "s"} in progress` : "Online · no calls right now";
+    $("agentState").textContent = d.active_calls ? "On a call" : "Ready for calls";
+    $("updated").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+    $("navQueue").textContent = d.callbacks.length + d.tickets.length;
+    render(); queue(d); quality(d.evals);
+  } catch (e) {
+    $("liveDot").className = "dot off"; $("liveText").textContent = "Server not reachable";
+  }
+  document.querySelector(".content").classList.remove("loading");
+}
+$("refreshBtn").onclick = load;
+const startView = location.hash.slice(1);
+show(startView in TITLES ? startView : "overview");
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>

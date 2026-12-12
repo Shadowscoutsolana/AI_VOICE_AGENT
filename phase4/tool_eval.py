@@ -14,6 +14,7 @@ out when a ticket was made, no caller name mid-call, no talk of "tools"/"databas
 and Devanagari in Hindi replies. Each case starts from a freshly seeded order DB.
 """
 
+import os
 import re
 import sys
 import time
@@ -302,6 +303,7 @@ def main():
     kb = KnowledgeBase(business)
     kb.sync()
     passed = total = 0
+    failed_names: list[str] = []
     turns_with, turns_without, said_before = [], [], 0
     for name, code, turns, ever in CASES:
         if only and only not in name:
@@ -310,6 +312,8 @@ def main():
         print(f"▶ {name}  [{code}]")
         ok, problems, done = run_case(business, kb, name, code, turns, ever)
         passed += ok
+        if not ok:
+            failed_names.append(name)
         for t in done:
             (turns_with if t.calls else turns_without).append(t.total_ms)
             said_before += bool(t.said_before_tool)
@@ -321,6 +325,28 @@ def main():
     print(f"⏱  turn time (search + Gemini + tools), median: with a tool call {med(turns_with)} "
           f"({len(turns_with)} turns), without {med(turns_without)} ({len(turns_without)} turns)")
     print(f"🗣  turns where Gemini spoke BEFORE calling a tool: {said_before}")
+    if not only:                          # Phase 7.3: full runs only - the dashboard's history
+        save_history(passed, total, failed_names, turns_with, turns_without)
+
+
+HISTORY = Path(__file__).resolve().parent.parent / "evals" / "history.jsonl"
+
+
+def save_history(passed, total, failed, turns_with, turns_without) -> None:
+    import json
+    from datetime import datetime
+
+    def median_s(xs):
+        return round(sorted(xs)[len(xs) // 2] / 1000, 2) if xs else None
+    HISTORY.parent.mkdir(exist_ok=True)
+    with HISTORY.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"date": datetime.now().isoformat(timespec="seconds"),
+                            "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                            "passed": passed, "total": total, "failed": failed,
+                            "median_tool_turn_s": median_s(turns_with),
+                            "median_plain_turn_s": median_s(turns_without)},
+                           ensure_ascii=False) + "\n")
+    print(f"🗂  saved to {HISTORY.relative_to(HISTORY.parent.parent)} (shown on the dashboard)")
 
 
 if __name__ == "__main__":
